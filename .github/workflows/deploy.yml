@@ -1,0 +1,73 @@
+name: Deploy ShowMe to Unraid
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Authenticate and check exact main SHA without replacing the app
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: showme-unraid-main
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Validate source
+        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci && npm run build && npm run typecheck && npm test
+      - name: Authenticated ShowMe webhook
+        env:
+          DEPLOY_ENABLED: ${{ vars.SHOWME_DEPLOY_ENABLED }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Default preparation mode protects the app while host capacity and
+          # the independent Codex repair are unresolved. Enable only after approval.
+          mode=verify
+          if [[ "$DEPLOY_ENABLED" == true && "$VERIFY_ONLY" != true ]]; then mode=deploy; fi
+          for attempt in {1..16}; do
+            oidc=$(curl --fail --silent --show-error --max-time 30 \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=deploy.roes.ink" | jq -er '.value')
+            echo "::add-mask::$oidc"
+            response=$(mktemp)
+            status=0
+            curl --fail-with-body --silent --show-error --max-time 95 \
+              -H "Authorization: Bearer $oidc" \
+              -H "X-ShowMe-Deploy-Mode: $mode" \
+              -H 'Content-Type: application/json' \
+              --data '{"stack":"showme"}' \
+              https://deploy.roes.ink/hooks/deploy >"$response" || status=$?
+            unset oidc
+            cat "$response"
+            if [[ $status == 0 ]]; then
+              if [[ "$mode" == verify ]] && \
+                grep -Fxq "Verified trigger: showme $GITHUB_SHA" "$response" && \
+                grep -Fxq 'No deployment performed: showme' "$response"; then
+                echo 'Authenticated trigger verified; application deployment remains gated.'
+                rm -f "$response"
+                exit 0
+              elif [[ "$mode" == deploy ]] && \
+                grep -Fxq "Commit: $GITHUB_SHA" "$response" && \
+                grep -Fxq 'Deploy voltooid: showme' "$response"; then
+                rm -f "$response"
+                exit 0
+              fi
+            fi
+            rm -f "$response"
+            sleep 20
+          done
+          echo 'No exact signed revision success marker received.' >&2
+          exit 1
