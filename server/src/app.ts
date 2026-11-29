@@ -1,0 +1,403 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import {
+  AddRootRequestSchema,
+  AgentDriverIdSchema,
+  CancelRequestSchema,
+  ChatRequestSchema,
+  CreateSessionRequestSchema,
+  DrilldownRequestSchema,
+  PromoteChatRequestSchema,
+  RenameSessionRequestSchema,
+  RetryChatRequestSchema,
+  RetryNodeRequestSchema,
+  SHOWME_VERSION,
+} from "@showme/shared";
+import type { SessionManager } from "./session-store.js";
+import { parseGitHubPrUrl, parsePublicWebUrl } from "./sources/index.js";
+import { SessionNameConflictError } from "./storage/index.js";
+
+const HEALTH_CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Private-Network": "true",
+};
+
+const DEFAULT_USERSCRIPT_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../userscript/showme-github.user.js",
+);
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+};
+
+export interface CreateAppOptions {
+  staticDir?: string;
+  userscriptPath?: string;
+}
+
+export function createApp(manager: SessionManager, options: CreateAppOptions = {}): Hono {
+  const app = new Hono();
+  const userscriptPath = options.userscriptPath ?? DEFAULT_USERSCRIPT_PATH;
+
+  app.options(
+    "/api/health",
+    () =>
+      new Response(null, {
+        status: 204,
+        headers: HEALTH_CORS_HEADERS,
+      }),
+  );
+
+  app.get("/api/health", (c) => {
+    for (const [header, value] of Object.entries(HEALTH_CORS_HEADERS)) {
+      c.header(header, value);
+    }
+    return c.json({ ok: true, version: SHOWME_VERSION, defaultSessionId: manager.getDefaultId() });
+  });
+
+  app.get("/open", async (c) => {
+    const rawUrl = c.req.query("url")?.trim() ?? "";
+    const pr = parseGitHubPrUrl(rawUrl);
+    const webUrl = pr ? null : parsePublicWebUrl(rawUrl);
+
+    if (!pr && !webUrl) {
+      return c.json(
+        {
+          error:
+            "Invalid or missing 'url' parameter. Only GitHub pull request URLs and public https:// web URLs are supported (local paths and private network addresses are blocked).",
+        },
+        400,
+      );
+    }
+
+    const rawAgent = c.req.query("agent")?.trim();
+    let agent: "claude" | "codex" | undefined;
+    if (rawAgent) {
+      const parsedAgent = AgentDriverIdSchema.safeParse(rawAgent);
+      if (!parsedAgent.success) {
+        return c.json(
+          { error: `Invalid 'agent' parameter '${rawAgent}'. Expected 'claude' or 'codex'.` },
+          400,
+        );
+      }
+      agent = parsedAgent.data;
+    }
+
+    const rawNew = c.req.query("new")?.trim().toLowerCase();
+    const forceNew = rawNew === "1" || rawNew === "true";
+
+    if (pr) {
+      if (!forceNew) {
+        const existing = await manager.findAndLoadMatchingPr(pr.url);
+        if (existing) {
+          return c.redirect(`/?session=${encodeURIComponent(existing.id)}`, 302);
+        }
+      }
+
+      try {
+        const created = await manager.createSession({
+          target: pr.url,
+          ...(agent ? { agent } : {}),
+        });
+        return c.redirect(`/?session=${encodeURIComponent(created.id)}`, 302);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+      }
+    }
+
+    // General public https:// web page:
+    // 1. If a saved session already exists (and not &new=1), resume it directly (read-only).
+    if (!forceNew) {
+      const existing = await manager.findAndLoadMatchingWebUrl(webUrl!.url);
+      if (existing) {
+        return c.redirect(`/?session=${encodeURIComponent(existing.id)}`, 302);
+      }
+    }
+
+    // 2. Otherwise redirect to a confirmation prompt in the UI before fetching or starting an agent
+    //    (prevents drive-by CSRF from external sites triggering fetches or agent runs via GET).
+    const confirmParams = new URLSearchParams({ confirmUrl: webUrl!.url });
+    if (agent) confirmParams.set("agent", agent);
+    if (forceNew) confirmParams.set("new", "1");
+    return c.redirect(`/?${confirmParams.toString()}`, 302);
+  });
+
+  app.get("/showme-github.user.js", (c) => {
+    if (!fs.existsSync(userscriptPath) || !fs.statSync(userscriptPath).isFile()) {
+      return c.text("Userscript not found", 404);
+    }
+    const body = fs.readFileSync(userscriptPath);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "no-cache",
+      },
+    });
+  });
+
+  app.get("/api/sessions", async (c) => {
+    const sessions = await manager.listSummaries();
+    return c.json({
+      defaultSessionId: manager.getDefaultId() ?? sessions[0]?.id ?? null,
+      sessions,
+    });
+  });
+
+  app.post("/api/sessions", async (c) => {
+    const parsed = CreateSessionRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid create-session request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const session = await manager.createSession(parsed.data);
+      return c.json({ session: session.getState() }, 201);
+    } catch (err) {
+      if (err instanceof SessionNameConflictError) {
+        return c.json({ error: err.message }, 409);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get("/api/sessions/:id", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) {
+      return c.json({ error: "Session not found" }, 404);
+    }
+    return c.json(session.getState());
+  });
+
+  app.patch("/api/sessions/:id", async (c) => {
+    const parsed = RenameSessionRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid rename request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const updated = await manager.renameSession(c.req.param("id"), parsed.data.name);
+      if (!updated) {
+        return c.json({ error: "Session not found" }, 404);
+      }
+      return c.json({ session: updated });
+    } catch (err) {
+      if (err instanceof SessionNameConflictError) {
+        return c.json({ error: err.message }, 409);
+      }
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete("/api/sessions/:id", async (c) => {
+    const removed = await manager.deleteSession(c.req.param("id"));
+    if (!removed) {
+      return c.json({ error: "Session not found" }, 404);
+    }
+    return c.json({ ok: true, defaultSessionId: manager.getDefaultId() });
+  });
+
+  app.get("/api/sessions/:id/events", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) {
+      return c.json({ error: "Session not found" }, 404);
+    }
+
+    return streamSSE(c, async (stream) => {
+      await stream.writeSSE({
+        event: "message",
+        data: JSON.stringify({
+          type: "session.snapshot",
+          session: session.getState(),
+        }),
+      });
+
+      let closed = false;
+      const unsubscribe = session.subscribe((event) => {
+        if (closed) return;
+        void stream
+          .writeSSE({
+            event: "message",
+            data: JSON.stringify(event),
+          })
+          .catch(() => {
+            closed = true;
+          });
+      });
+
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        void stream.writeSSE({ event: "ping", data: "ok" }).catch(() => {
+          closed = true;
+        });
+      }, 15_000);
+
+      await new Promise<void>((resolve) => {
+        stream.onAbort(() => {
+          closed = true;
+          clearInterval(heartbeat);
+          unsubscribe();
+          resolve();
+        });
+      });
+    });
+  });
+
+  app.post("/api/sessions/:id/roots", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = AddRootRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid add-root request", issues: parsed.error.issues }, 400);
+    }
+
+    const result = await session.addRoot(parsed.data);
+    return c.json(result, 201);
+  });
+
+  app.post("/api/sessions/:id/drilldown", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = DrilldownRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid drilldown request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await session.drilldown(parsed.data);
+      return c.json(result, result.created ? 201 : 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post("/api/sessions/:id/chat", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = ChatRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid chat request", issues: parsed.error.issues }, 400);
+    }
+
+    const result = await session.sendChat(parsed.data);
+    return c.json(result, 201);
+  });
+
+  app.post("/api/sessions/:id/promote", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = PromoteChatRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid promote request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await session.promoteChat(parsed.data);
+      return c.json(result, result.created ? 201 : 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post("/api/sessions/:id/cancel", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = CancelRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid cancel request", issues: parsed.error.issues }, 400);
+    }
+
+    await session.cancel(parsed.data.requestId);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/sessions/:id/retry-node", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = RetryNodeRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid retry-node request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await session.retryNode(parsed.data.nodeId);
+      return c.json(result, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post("/api/sessions/:id/retry-chat", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = RetryChatRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid retry-chat request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await session.retryChat(parsed.data.messageId, parsed.data.activeNodeId);
+      return c.json(result, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  if (options.staticDir && fs.existsSync(options.staticDir)) {
+    const resolvedStaticRoot = path.resolve(options.staticDir);
+
+    app.get("*", (c) => {
+      const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
+      const safeRel = reqPath.replace(/^\/+/, "");
+      const candidate = path.resolve(resolvedStaticRoot, safeRel);
+
+      if (
+        candidate.startsWith(resolvedStaticRoot) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+      ) {
+        const ext = path.extname(candidate).toLowerCase();
+        const body = fs.readFileSync(candidate);
+        return new Response(body, {
+          status: 200,
+          headers: { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" },
+        });
+      }
+
+      const indexHtml = path.join(resolvedStaticRoot, "index.html");
+      if (fs.existsSync(indexHtml)) {
+        return new Response(fs.readFileSync(indexHtml), {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+
+      return c.text("Not found", 404);
+    });
+  }
+
+  return app;
+}

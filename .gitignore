@@ -1,0 +1,9 @@
+node_modules/
+dist/
+shared/dist/
+server/dist/
+web/dist/
+*.tsbuildinfo
+.env
+.env.local
+coverage/

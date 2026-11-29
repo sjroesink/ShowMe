@@ -1,0 +1,491 @@
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+import { buildOpenUiSystemPrompt } from "@showme/shared";
+import { defaultCommandExecutor, type CommandExecutor } from "../sources/index.js";
+import { OpenUiStreamSanitizer, normalizeAgentError } from "./openui-sanitizer.js";
+import {
+  CHAT_SYSTEM_PROMPT,
+  buildChatUserPrompt,
+  buildNodeUserPrompt,
+  type AgentAvailability,
+  type AgentDriver,
+  type ChatStreamRequest,
+  type ChatStreamResult,
+  type NodeStreamRequest,
+  type NodeStreamResult,
+  type ProcessSpawner,
+  type SessionInitContext,
+  type SpawnedProcess,
+} from "./types.js";
+
+const CLAUDE_DISALLOWED_TOOLS = "Edit,Write,NotebookEdit";
+const CLAUDE_READONLY_TOOLS =
+  "Read,Glob,Grep,Bash(git status *),Bash(git log *),Bash(git diff *),Bash(git show *),Bash(gh pr view *),Bash(gh pr diff *)";
+
+export interface ClaudeDriverOptions {
+  executable?: string;
+  model?: string;
+  spawner?: ProcessSpawner;
+  executor?: CommandExecutor;
+}
+
+interface PendingTurn {
+  requestId: string;
+  mode: "openui" | "chat";
+  sanitizer?: OpenUiStreamSanitizer;
+  onDelta: (chunk: string) => void;
+  emittedAnyDelta: boolean;
+  fullText: string;
+  resolve: (text: string) => void;
+  reject: (err: Error) => void;
+}
+
+const defaultSpawner: ProcessSpawner = (command, args, options) =>
+  spawn(command, args, {
+    cwd: options.cwd,
+    env: options.env,
+    shell: false,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+export class ClaudeCliDriver implements AgentDriver {
+  readonly id = "claude" as const;
+
+  private readonly executable: string;
+  private readonly model?: string;
+  private readonly spawner: ProcessSpawner;
+  private readonly executor: CommandExecutor;
+
+  private sessionCtx: SessionInitContext | null = null;
+  private rootProc: SpawnedProcess | null = null;
+  private rootSessionId: string | null = null;
+  private rootActiveTurn: PendingTurn | null = null;
+  private rootStderr = "";
+  private activeForks = new Map<string, SpawnedProcess>();
+  private disposed = false;
+
+  constructor(options: ClaudeDriverOptions = {}) {
+    this.executable = options.executable ?? "claude";
+    this.model = options.model;
+    this.spawner = options.spawner ?? defaultSpawner;
+    this.executor = options.executor ?? defaultCommandExecutor;
+  }
+
+  async checkAvailability(): Promise<AgentAvailability> {
+    const res = await this.executor.exec(this.executable, ["--version"]);
+    if (res.notFound || res.exitCode !== 0) {
+      return {
+        driver: "claude",
+        ok: false,
+        reason: res.notFound
+          ? `Executable '${this.executable}' not found on PATH.`
+          : res.stderr.trim() || `Exited with code ${res.exitCode}`,
+      };
+    }
+    return {
+      driver: "claude",
+      ok: true,
+      version: res.stdout.trim(),
+    };
+  }
+
+  async startSession(ctx: SessionInitContext): Promise<void> {
+    this.sessionCtx = ctx;
+    this.disposed = false;
+    this.spawnRootProcess(ctx);
+  }
+
+  async streamNode(
+    req: NodeStreamRequest,
+    onDelta: (chunk: string) => void,
+  ): Promise<NodeStreamResult> {
+    if (this.disposed) {
+      throw new Error("Claude driver has been disposed.");
+    }
+
+    const userPrompt = buildNodeUserPrompt(req);
+
+    // Use the warm persistent root process for the initial primary root when idle
+    if (
+      this.rootProc &&
+      !this.rootProc.killed &&
+      !this.rootActiveTurn &&
+      req.isRoot &&
+      req.nodeId === "root"
+    ) {
+      const openUiSource = await this.runTurnOnRootProcess(
+        req.requestId,
+        userPrompt,
+        "openui",
+        onDelta,
+      );
+      return { openUiSource };
+    }
+
+    // Additional independent roots start with a clean context; drill-downs fork from rootSessionId
+    const openUiSource = await this.runForkedTurn({
+      requestId: req.requestId,
+      prompt: userPrompt,
+      systemPrompt: buildOpenUiSystemPrompt({ mode: req.isRoot ? "overview" : "drilldown" }),
+      effort: req.isRoot ? "low" : "medium",
+      mode: "openui",
+      useRootResume: !req.isRoot && Boolean(this.rootSessionId),
+      onDelta,
+    });
+
+    return { openUiSource };
+  }
+
+  async streamChat(
+    req: ChatStreamRequest,
+    onDelta: (chunk: string) => void,
+  ): Promise<ChatStreamResult> {
+    if (this.disposed) {
+      throw new Error("Claude driver has been disposed.");
+    }
+
+    const userPrompt = buildChatUserPrompt(req, this.sessionCtx?.sourceContext);
+    const content = await this.runForkedTurn({
+      requestId: req.requestId,
+      prompt: userPrompt,
+      systemPrompt: CHAT_SYSTEM_PROMPT,
+      effort: "low",
+      mode: "chat",
+      useRootResume: Boolean(this.rootSessionId),
+      onDelta,
+    });
+
+    return { content };
+  }
+
+  async cancel(requestId: string): Promise<void> {
+    const forkProc = this.activeForks.get(requestId);
+    if (forkProc) {
+      forkProc.kill("SIGTERM");
+      this.activeForks.delete(requestId);
+      return;
+    }
+
+    if (this.rootActiveTurn?.requestId === requestId && this.rootProc) {
+      const turn = this.rootActiveTurn;
+      this.rootActiveTurn = null;
+      this.rootProc.kill("SIGTERM");
+      this.rootProc = null;
+      turn.reject(new Error("Request cancelled by user."));
+      if (this.sessionCtx && !this.disposed) {
+        this.spawnRootProcess(this.sessionCtx);
+      }
+    }
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    for (const proc of this.activeForks.values()) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+    }
+    this.activeForks.clear();
+
+    if (this.rootActiveTurn) {
+      this.rootActiveTurn.reject(new Error("Session closed."));
+      this.rootActiveTurn = null;
+    }
+
+    if (this.rootProc) {
+      try {
+        this.rootProc.stdin?.end();
+        this.rootProc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+      this.rootProc = null;
+    }
+  }
+
+  private buildBaseArgs(systemPrompt: string, effort: "low" | "medium"): string[] {
+    const args = [
+      "-p",
+      "--strict-mcp-config",
+      "--disable-slash-commands",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--include-partial-messages",
+      "--verbose",
+      "--effort",
+      effort,
+      "--system-prompt",
+      systemPrompt,
+      "--disallowedTools",
+      CLAUDE_DISALLOWED_TOOLS,
+      "--allowedTools",
+      CLAUDE_READONLY_TOOLS,
+    ];
+    if (this.model) {
+      args.push("--model", this.model);
+    }
+    return args;
+  }
+
+  private spawnRootProcess(ctx: SessionInitContext): void {
+    const args = this.buildBaseArgs(buildOpenUiSystemPrompt({ mode: "overview" }), "low");
+    const proc = this.spawner(this.executable, args, {
+      cwd: ctx.workingDirectory,
+    });
+    this.rootProc = proc;
+    this.rootStderr = "";
+
+    proc.stderr?.setEncoding("utf8");
+    proc.stderr?.on("data", (d: string) => {
+      this.rootStderr += d;
+    });
+
+    if (proc.stdout) {
+      const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
+      rl.on("line", (line) => this.handleRootNdjsonLine(line));
+    }
+
+    proc.on("error", (err) => {
+      if (this.rootActiveTurn) {
+        const turn = this.rootActiveTurn;
+        this.rootActiveTurn = null;
+        turn.reject(normalizeAgentError("claude", err));
+      }
+    });
+
+    proc.on("close", (code) => {
+      if (this.rootProc === proc) {
+        this.rootProc = null;
+      }
+      if (this.rootActiveTurn) {
+        const turn = this.rootActiveTurn;
+        this.rootActiveTurn = null;
+        const detail = this.rootStderr.trim() || `claude process exited with code ${code ?? "unknown"}`;
+        turn.reject(normalizeAgentError("claude", new Error(detail)));
+      }
+    });
+  }
+
+  private runTurnOnRootProcess(
+    requestId: string,
+    prompt: string,
+    mode: "openui" | "chat",
+    onDelta: (chunk: string) => void,
+  ): Promise<string> {
+    if (!this.rootProc?.stdin) {
+      return Promise.reject(new Error("Claude root process stdin is unavailable."));
+    }
+
+    return new Promise<string>((resolve, reject) => {
+      this.rootActiveTurn = {
+        requestId,
+        mode,
+        sanitizer: mode === "openui" ? new OpenUiStreamSanitizer() : undefined,
+        onDelta,
+        emittedAnyDelta: false,
+        fullText: "",
+        resolve,
+        reject,
+      };
+
+      const payload = JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: prompt }],
+        },
+      });
+      this.rootProc!.stdin!.write(`${payload}\n`);
+    });
+  }
+
+  private handleRootNdjsonLine(line: string): void {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let msg: Record<string, any>;
+    try {
+      msg = JSON.parse(trimmed) as Record<string, any>;
+    } catch {
+      return;
+    }
+
+    if (typeof msg.session_id === "string" && msg.session_id) {
+      this.rootSessionId = msg.session_id;
+    }
+
+    const turn = this.rootActiveTurn;
+    if (!turn) return;
+
+    const done = this.processStreamEvent(msg, turn);
+    if (done) {
+      this.rootActiveTurn = null;
+    }
+  }
+
+  private runForkedTurn(opts: {
+    requestId: string;
+    prompt: string;
+    systemPrompt: string;
+    effort: "low" | "medium";
+    mode: "openui" | "chat";
+    useRootResume: boolean;
+    onDelta: (chunk: string) => void;
+  }): Promise<string> {
+    const args = this.buildBaseArgs(opts.systemPrompt, opts.effort);
+    if (opts.useRootResume && this.rootSessionId) {
+      args.push("--resume", this.rootSessionId, "--fork-session");
+    }
+
+    const proc = this.spawner(this.executable, args, {
+      cwd: this.sessionCtx?.workingDirectory,
+    });
+    this.activeForks.set(opts.requestId, proc);
+
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let stderr = "";
+
+      const finishResolve = (text: string) => {
+        if (settled) return;
+        settled = true;
+        this.activeForks.delete(opts.requestId);
+        try {
+          proc.stdin?.end();
+        } catch {
+          // Ignore
+        }
+        resolve(text);
+      };
+
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        this.activeForks.delete(opts.requestId);
+        reject(normalizeAgentError("claude", err));
+      };
+
+      const turn: PendingTurn = {
+        requestId: opts.requestId,
+        mode: opts.mode,
+        sanitizer: opts.mode === "openui" ? new OpenUiStreamSanitizer() : undefined,
+        onDelta: opts.onDelta,
+        emittedAnyDelta: false,
+        fullText: "",
+        resolve: finishResolve,
+        reject: finishReject,
+      };
+
+      proc.stderr?.setEncoding("utf8");
+      proc.stderr?.on("data", (d: string) => {
+        stderr += d;
+      });
+
+      if (proc.stdout) {
+        const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
+        rl.on("line", (line) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          let msg: Record<string, any>;
+          try {
+            msg = JSON.parse(trimmed) as Record<string, any>;
+          } catch {
+            return;
+          }
+          if (!this.rootSessionId && typeof msg.session_id === "string" && msg.session_id) {
+            this.rootSessionId = msg.session_id;
+          }
+          this.processStreamEvent(msg, turn);
+        });
+      }
+
+      proc.on("error", (err) => finishReject(err));
+      proc.on("close", (code) => {
+        if (!settled) {
+          const detail = stderr.trim() || `claude process exited with code ${code ?? "unknown"}`;
+          finishReject(new Error(detail));
+        }
+      });
+
+      const payload = JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: opts.prompt }],
+        },
+      });
+      proc.stdin?.write(`${payload}\n`);
+      proc.stdin?.end();
+    });
+  }
+
+  private processStreamEvent(msg: Record<string, any>, turn: PendingTurn): boolean {
+    if (msg.type === "stream_event") {
+      const delta = msg.event?.delta;
+      if (delta?.type === "text_delta" && typeof delta.text === "string") {
+        this.emitText(turn, delta.text);
+      }
+      return false;
+    }
+
+    if (msg.type === "assistant" && !turn.emittedAnyDelta) {
+      const blocks = msg.message?.content;
+      if (Array.isArray(blocks)) {
+        for (const block of blocks) {
+          if (block?.type === "text" && typeof block.text === "string") {
+            this.emitText(turn, block.text);
+          }
+        }
+      }
+      return false;
+    }
+
+    if (msg.type === "result") {
+      if (msg.is_error) {
+        const errText =
+          typeof msg.result === "string" && msg.result.trim()
+            ? msg.result
+            : "Claude CLI returned an error result.";
+        turn.reject(normalizeAgentError("claude", new Error(errText)));
+        return true;
+      }
+
+      if (!turn.emittedAnyDelta && typeof msg.result === "string" && msg.result) {
+        this.emitText(turn, msg.result);
+      }
+
+      if (turn.sanitizer) {
+        const tail = turn.sanitizer.flush();
+        if (tail) {
+          turn.fullText += tail;
+          turn.onDelta(tail);
+        }
+        turn.resolve(turn.sanitizer.getFullText());
+      } else {
+        turn.resolve(turn.fullText);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private emitText(turn: PendingTurn, rawText: string): void {
+    turn.emittedAnyDelta = true;
+    if (turn.sanitizer) {
+      const cleaned = turn.sanitizer.push(rawText);
+      if (cleaned) {
+        turn.fullText += cleaned;
+        turn.onDelta(cleaned);
+      }
+    } else {
+      turn.fullText += rawText;
+      turn.onDelta(rawText);
+    }
+  }
+}

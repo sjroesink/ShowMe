@@ -1,0 +1,505 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { AgentDriver } from "./agents/index.js";
+import { createApp } from "./app.js";
+import { SessionManager, ShowMeSession } from "./session-store.js";
+import { loadFreeformPromptSource } from "./sources/index.js";
+import { SessionRepository } from "./storage/index.js";
+
+function createFakeDriver(): AgentDriver & { cancelSpy: ReturnType<typeof vi.fn> } {
+  const cancelSpy = vi.fn(async () => {});
+  return {
+    id: "claude",
+    cancelSpy,
+    async checkAvailability() {
+      return { driver: "claude", ok: true, version: "test" };
+    },
+    async startSession() {},
+    async streamNode(req, onDelta) {
+      const text = `root = Page("${req.title}", "Explained", [], [])`;
+      onDelta(text.slice(0, 12));
+      onDelta(text.slice(12));
+      return { openUiSource: text };
+    },
+    async streamChat(req, onDelta) {
+      if (req.userMessage.includes("english")) {
+        const reply = [
+          "Translated the view to English.",
+          "<<<OPENUI_UPDATE>>>",
+          'root = Page("English View", "Updated from chat", [], [])',
+          "<<<END_OPENUI_UPDATE>>>",
+        ].join("\n");
+        onDelta(reply);
+        return { content: reply };
+      }
+      const reply = `Reply to: ${req.userMessage} (${req.references.length} refs)`;
+      onDelta(reply);
+      return { content: reply };
+    },
+    cancel: cancelSpy,
+    async dispose() {},
+  };
+}
+
+describe("Hono HTTP & SSE API", () => {
+  it("serves session state, deduplicates drill-downs, handles chat refs, promotes branches, and streams SSE", async () => {
+    const driver = createFakeDriver();
+    const source = loadFreeformPromptSource("Explain OAuth");
+    const session = new ShowMeSession({
+      id: "sess_test",
+      driver,
+      initialTitle: source.title,
+      initialSource: source.metadata,
+      sourceLoader: async () => source,
+    });
+    await session.start();
+
+    const manager = new SessionManager();
+    manager.register(session);
+    const app = createApp(manager);
+
+    // 1. GET session state
+    const getRes = await app.request("/api/sessions/sess_test");
+    expect(getRes.status).toBe(200);
+    const state = await getRes.json();
+    expect(state.nodes.root.status).toBe("ready");
+    expect(state.nodes.root.openUiSource).toContain('Page("Explain OAuth"');
+
+    // 2. Drill-down + deduplication by triggerKey
+    const d1 = await app.request("/api/sessions/sess_test/drilldown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parentNodeId: "root",
+        triggerKey: "token-refresh",
+        title: "Token Refresh",
+      }),
+    });
+    expect(d1.status).toBe(201);
+    const body1 = await d1.json();
+    expect(body1.created).toBe(true);
+
+    const d2 = await app.request("/api/sessions/sess_test/drilldown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parentNodeId: "root",
+        triggerKey: "token-refresh",
+        title: "Token Refresh",
+      }),
+    });
+    expect(d2.status).toBe(200);
+    const body2 = await d2.json();
+    expect(body2.created).toBe(false);
+    expect(body2.node.id).toBe(body1.node.id);
+
+    // 3. Chat with block reference + promote to branch
+    const chatRes = await app.request("/api/sessions/sess_test/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activeNodeId: "root",
+        message: "Is this retry safe?",
+        references: [
+          {
+            nodeId: "root",
+            nodeTitle: "Explain OAuth",
+            blockId: "root:diff1",
+            blockType: "CodeDiff",
+            label: "src/auth.ts",
+            excerpt: "+ retry()",
+          },
+        ],
+      }),
+    });
+    expect(chatRes.status).toBe(201);
+    const chatBody = await chatRes.json();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const promoteRes = await app.request("/api/sessions/sess_test/promote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: chatBody.assistantMessage.id }),
+    });
+    expect(promoteRes.status).toBe(201);
+    const promoted = await promoteRes.json();
+    expect(promoted.node.parentId).toBe("root");
+
+    // 3b. Chat requesting a view edit updates active OpenUI node instead of leaking OpenUI into chat
+    const editChatRes = await app.request("/api/sessions/sess_test/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activeNodeId: "root",
+        message: "make it english",
+        references: [],
+      }),
+    });
+    expect(editChatRes.status).toBe(201);
+    const editChatBody = await editChatRes.json();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const updatedState = await (await app.request("/api/sessions/sess_test")).json();
+    expect(updatedState.nodes.root.openUiSource).toBe(
+      'root = Page("English View", "Updated from chat", [], [])',
+    );
+    const editReply = updatedState.messages.find(
+      (m: any) => m.id === editChatBody.assistantMessage.id,
+    );
+    expect(editReply.content).toBe("Translated the view to English.");
+    expect(editReply.content).not.toContain("root = Page");
+
+    // 4. Add a second independent root item to the exploration tree
+    const addRootRes = await app.request("/api/sessions/sess_test/roots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target: "Explain React Router useBlocker",
+      }),
+    });
+    expect(addRootRes.status).toBe(201);
+    const addedRoot = await addRootRes.json();
+    expect(addedRoot.node.parentId).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const multiRootState = await (await app.request("/api/sessions/sess_test")).json();
+    expect(multiRootState.rootNodeIds).toEqual(["root", addedRoot.node.id]);
+    expect(multiRootState.nodes[addedRoot.node.id].status).toBe("ready");
+    expect(multiRootState.nodes[addedRoot.node.id].openUiSource).toContain(
+      'Page("Explain React Router useBlocker"',
+    );
+
+    // 5. Cancel endpoint
+    const cancelRes = await app.request("/api/sessions/sess_test/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: "req_abc" }),
+    });
+    expect(cancelRes.status).toBe(200);
+    expect(driver.cancelSpy).toHaveBeenCalledWith("req_abc");
+
+    // 5. SSE stream emits initial session.snapshot
+    const controller = new AbortController();
+    const sseRes = await app.request("/api/sessions/sess_test/events", {
+      signal: controller.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const text = new TextDecoder().decode(firstChunk.value);
+    expect(text).toContain('"type":"session.snapshot"');
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    await manager.disposeAll();
+  });
+
+  it("supports creating, listing, renaming (with 409 conflict), hydrating from disk, and deleting sessions via REST", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "showme-app-test-"));
+    try {
+      const repo = new SessionRepository(tmpDir);
+      const driver = createFakeDriver();
+      const manager = new SessionManager({
+        repository: repo,
+        driverFactory: async () => driver,
+      });
+      const app = createApp(manager);
+
+      // 1. Create a named session via POST /api/sessions
+      const create1 = await app.request("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "Topic One", name: "first-session" }),
+      });
+      expect(create1.status).toBe(201);
+      const s1 = (await create1.json()).session;
+      expect(s1.name).toBe("first-session");
+
+      // 2. Create an unnamed session
+      const create2 = await app.request("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "Topic Two" }),
+      });
+      expect(create2.status).toBe(201);
+      const s2 = (await create2.json()).session;
+      expect(s2.name).toBeUndefined();
+
+      // 3. Duplicate rename returns 409 Conflict
+      const conflictRes = await app.request(`/api/sessions/${s2.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "FIRST-SESSION" }),
+      });
+      expect(conflictRes.status).toBe(409);
+
+      // 4. Valid rename persists
+      const renameRes = await app.request(`/api/sessions/${s2.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "second-session" }),
+      });
+      expect(renameRes.status).toBe(200);
+      expect((await renameRes.json()).session.name).toBe("second-session");
+
+      // 5. Simulate server restart with a fresh SessionManager -> hydrates from disk
+      await manager.disposeAll();
+      const freshManager = new SessionManager({
+        repository: repo,
+        driverFactory: async () => driver,
+      });
+      const freshApp = createApp(freshManager);
+
+      const listRes = await freshApp.request("/api/sessions");
+      expect(listRes.status).toBe(200);
+      const listBody = await listRes.json();
+      expect(listBody.sessions).toHaveLength(2);
+
+      // Hydrate by custom name on GET /api/sessions/:id
+      const hydratedRes = await freshApp.request("/api/sessions/second-session");
+      expect(hydratedRes.status).toBe(200);
+      expect((await hydratedRes.json()).id).toBe(s2.id);
+
+      // Delete session removes from disk and list
+      const delRes = await freshApp.request(`/api/sessions/${s1.id}`, { method: "DELETE" });
+      expect(delRes.status).toBe(200);
+
+      const listAfter = await (await freshApp.request("/api/sessions")).json();
+      expect(listAfter.sessions.map((x: any) => x.id)).toEqual([s2.id]);
+
+      await freshManager.disposeAll();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports CORS/PNA health probing, 1-click userscript serving, and strict GitHub-PR-only GET /open auto-resume & new session redirects", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "showme-open-test-"));
+    try {
+      const repo = new SessionRepository(tmpDir);
+      const driver = createFakeDriver();
+      const prUrl = "https://github.com/acme-dev/demo-app/pull/6443";
+      const manager = new SessionManager({
+        repository: repo,
+        driverFactory: async () => driver,
+        rootSourceResolver: async (req) => ({
+          title: `PR: ${req.target}`,
+          metadata: {
+            kind: "github-pr",
+            url: prUrl,
+            owner: "acme-dev",
+            repo: "demo-app",
+            number: 6443,
+            title: "Test PR",
+          },
+          stage1PromptContext: "PR metadata",
+          getDrilldownContext: async () => "PR diff",
+        }),
+      });
+      const app = createApp(manager);
+
+      // 1. Health endpoint returns CORS + Private Network Access headers on GET and OPTIONS
+      const optRes = await app.request("/api/health", { method: "OPTIONS" });
+      expect(optRes.status).toBe(204);
+      expect(optRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      expect(optRes.headers.get("Access-Control-Allow-Private-Network")).toBe("true");
+
+      const healthRes = await app.request("/api/health");
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      expect(healthRes.headers.get("Access-Control-Allow-Private-Network")).toBe("true");
+
+      // 2. Userscript route serves valid ==UserScript== with JS content-type
+      const scriptRes = await app.request("/showme-github.user.js");
+      expect(scriptRes.status).toBe(200);
+      expect(scriptRes.headers.get("Content-Type")).toContain("application/javascript");
+      const scriptBody = await scriptRes.text();
+      expect(scriptBody).toContain("==UserScript==");
+      expect(scriptBody).toContain("@match        https://github.com/*");
+
+      // 3. Rejects local filesystem paths, non-https URLs, and localhost/private hosts with 400
+      for (const badTarget of [
+        "",
+        "C:\\Users\\me\\secret.txt",
+        "/etc/passwd",
+        "file:///etc/passwd",
+        "http://example.com/plain",
+        "https://127.0.0.1:4173/api/health",
+        "https://localhost/admin",
+        "https://192.168.1.1/router",
+        "https://169.254.169.254/latest/meta-data/",
+      ]) {
+        const badRes = await app.request(`/open?url=${encodeURIComponent(badTarget)}`);
+        expect(badRes.status).toBe(400);
+      }
+
+      // 3b. Public https:// web page redirects to confirmation screen WITHOUT creating a session (CSRF-safe)
+      const webOpen = await app.request(
+        `/open?url=${encodeURIComponent("https://news.ycombinator.com/item?id=123")}&agent=codex`,
+      );
+      expect(webOpen.status).toBe(302);
+      expect(webOpen.headers.get("Location")).toBe(
+        "/?confirmUrl=https%3A%2F%2Fnews.ycombinator.com%2Fitem%3Fid%3D123&agent=codex",
+      );
+      expect(await manager.listSummaries()).toHaveLength(0);
+
+      // Rejects invalid agent query param
+      const badAgentRes = await app.request(
+        `/open?url=${encodeURIComponent(prUrl)}&agent=unknown`,
+      );
+      expect(badAgentRes.status).toBe(400);
+
+      // 4. First GET /open creates a new session and redirects 302 to /?session=<id>
+      const firstOpen = await app.request(`/open?url=${encodeURIComponent(`${prUrl}/files`)}`);
+      expect(firstOpen.status).toBe(302);
+      const firstLocation = firstOpen.headers.get("Location");
+      expect(firstLocation).toMatch(/^\/\?session=sess_[a-f0-9]+$/);
+      const firstId = new URL(firstLocation!, "http://127.0.0.1").searchParams.get("session")!;
+      await new Promise((r) => setTimeout(r, 30));
+
+      // 5. Second GET /open auto-resumes existing session without creating a duplicate
+      const secondOpen = await app.request(`/open?url=${encodeURIComponent(prUrl)}`);
+      expect(secondOpen.status).toBe(302);
+      expect(secondOpen.headers.get("Location")).toBe(`/?session=${firstId}`);
+
+      // 6. Auto-resume also works after server restart (hydrating from disk repository)
+      await manager.disposeAll();
+      const freshManager = new SessionManager({
+        repository: repo,
+        driverFactory: async () => driver,
+      });
+      const freshApp = createApp(freshManager);
+      const resumedFromDisk = await freshApp.request(`/open?url=${encodeURIComponent(prUrl)}`);
+      expect(resumedFromDisk.status).toBe(302);
+      expect(resumedFromDisk.headers.get("Location")).toBe(`/?session=${firstId}`);
+
+      // 7. Passing &new=1 forces a brand-new session
+      const forcedNew = await freshApp.request(
+        `/open?url=${encodeURIComponent(prUrl)}&new=1&agent=claude`,
+      );
+      expect(forcedNew.status).toBe(302);
+      const newId = new URL(forcedNew.headers.get("Location")!, "http://127.0.0.1").searchParams.get(
+        "session",
+      )!;
+      expect(newId).not.toBe(firstId);
+
+      await freshManager.disposeAll();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("retries failed child/root nodes and failed chat replies in place via /retry-node and /retry-chat", async () => {
+    let failNextChild = true;
+    let failNextChat = true;
+    const flakyDriver: AgentDriver = {
+      id: "claude",
+      async checkAvailability() {
+        return { driver: "claude", ok: true };
+      },
+      async startSession() {},
+      async streamNode(req, onDelta) {
+        if (!req.isRoot && failNextChild) {
+          failNextChild = false;
+          throw new Error("Claude CLI returned an error result.");
+        }
+        const text = `root = Page("${req.title}", "Recovered", [], [])`;
+        onDelta(text);
+        return { openUiSource: text };
+      },
+      async streamChat(req, onDelta) {
+        if (failNextChat) {
+          failNextChat = false;
+          throw new Error("Claude CLI returned an error result.");
+        }
+        const reply = `Recovered answer for: ${req.userMessage}`;
+        onDelta(reply);
+        return { content: reply };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+
+    const source = loadFreeformPromptSource("Retry test");
+    const session = new ShowMeSession({
+      id: "sess_retry",
+      driver: flakyDriver,
+      initialTitle: source.title,
+      initialSource: source.metadata,
+      sourceLoader: async () => source,
+    });
+    await session.start();
+
+    const manager = new SessionManager();
+    manager.register(session);
+    const app = createApp(manager);
+
+    // 1. Trigger a child drill-down that fails on first attempt
+    const ddRes = await app.request("/api/sessions/sess_retry/drilldown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parentNodeId: "root",
+        triggerKey: "compare-models",
+        title: "Modellen vergelijken",
+      }),
+    });
+    expect(ddRes.status).toBe(201);
+    const childId = (await ddRes.json()).node.id as string;
+    await new Promise((r) => setTimeout(r, 25));
+
+    const failedState = await (await app.request("/api/sessions/sess_retry")).json();
+    expect(failedState.nodes[childId].status).toBe("error");
+    expect(failedState.nodes[childId].error).toContain("Claude CLI returned an error result.");
+
+    // Retry child node -> succeeds in place
+    const retryNodeRes = await app.request("/api/sessions/sess_retry/retry-node", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: childId }),
+    });
+    expect(retryNodeRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 25));
+
+    const recoveredState = await (await app.request("/api/sessions/sess_retry")).json();
+    expect(recoveredState.nodes[childId].status).toBe("ready");
+    expect(recoveredState.nodes[childId].error).toBeUndefined();
+    expect(recoveredState.nodes[childId].openUiSource).toContain("Recovered");
+
+    // 2. Trigger a chat reply that fails on first attempt
+    const chatRes = await app.request("/api/sessions/sess_retry/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activeNodeId: childId,
+        message: "ben je er?",
+        references: [],
+      }),
+    });
+    expect(chatRes.status).toBe(201);
+    const assistantMsgId = (await chatRes.json()).assistantMessage.id as string;
+    await new Promise((r) => setTimeout(r, 25));
+
+    const failedChatState = await (await app.request("/api/sessions/sess_retry")).json();
+    const failedMsg = failedChatState.messages.find((m: any) => m.id === assistantMsgId);
+    expect(failedMsg.status).toBe("error");
+
+    // Retry chat reply -> succeeds in place
+    const retryChatRes = await app.request("/api/sessions/sess_retry/retry-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: assistantMsgId, activeNodeId: childId }),
+    });
+    expect(retryChatRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 25));
+
+    const recoveredChatState = await (await app.request("/api/sessions/sess_retry")).json();
+    const recoveredMsg = recoveredChatState.messages.find((m: any) => m.id === assistantMsgId);
+    expect(recoveredMsg.status).toBe("ready");
+    expect(recoveredMsg.error).toBeUndefined();
+    expect(recoveredMsg.content).toBe("Recovered answer for: ben je er?");
+
+    await manager.disposeAll();
+  });
+});

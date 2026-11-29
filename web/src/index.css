@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "@openuidev/react-ui/layered/styles/index.css";
+@import "@fontsource-variable/noto-sans/wght.css";
+@import "@fontsource-variable/noto-sans/wght-italic.css";
+@import "@fontsource-variable/noto-sans-mono/wght.css";
+
+/*
+ * ShowMe palette: neutral greys only. Diff lines and status colours get a
+ * faint, low-chroma tint and also differ in lightness from their neighbours.
+ * The light set is the default; [data-theme="dark"] on <html> swaps it.
+ */
+:root {
+  color-scheme: light;
+
+  --sm-canvas: #f2f2f2;
+  --sm-panel: #fafafa;
+  --sm-card: #ffffff;
+  --sm-code: #fcfcfc;
+  --sm-chip: #efefef;
+  --sm-selected: #e6e6e6;
+  --sm-mine: #f4f4f4;
+
+  --sm-line: #e2e2e2;
+  --sm-line-soft: #ececec;
+  --sm-line-strong: #cfcfcf;
+
+  --sm-fg-strong: #111111;
+  --sm-fg: #1f1f1f;
+  --sm-fg-muted: #525252;
+  --sm-fg-faint: #6b6b6b;
+
+  --sm-ok: #3f6b48;
+  --sm-ok-bg: #edf3ee;
+  --sm-warn: #7a6330;
+  --sm-warn-bg: #f6f1e4;
+  --sm-bad: #8f4646;
+  --sm-bad-bg: #f7eded;
+
+  --code-plain: #2b2b2b;
+  --code-punct: #6e6e6e;
+  --code-keyword: #6f4e8c;
+  --code-function: #2c5b84;
+  --code-type: #2c6b66;
+  --code-string: #3d6b47;
+  --code-number: #8a5a32;
+  --code-comment: #767676;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --sm-canvas: #111111;
+  --sm-panel: #161616;
+  --sm-card: #1c1c1c;
+  --sm-code: #181818;
+  --sm-chip: #262626;
+  --sm-selected: #2a2a2a;
+  --sm-mine: #212121;
+
+  --sm-line: #2b2b2b;
+  --sm-line-soft: #242424;
+  --sm-line-strong: #3d3d3d;
+
+  --sm-fg-strong: #f5f5f5;
+  --sm-fg: #e4e4e4;
+  --sm-fg-muted: #a6a6a6;
+  --sm-fg-faint: #8c8c8c;
+
+  --sm-ok: #9cb8a0;
+  --sm-ok-bg: #1e2620;
+  --sm-warn: #c8b48a;
+  --sm-warn-bg: #29261d;
+  --sm-bad: #c9a0a0;
+  --sm-bad-bg: #2a2020;
+
+  --code-plain: #d0d0d0;
+  --code-punct: #8a8a8a;
+  --code-keyword: #c4a7d8;
+  --code-function: #93b8d9;
+  --code-type: #8fc4bd;
+  --code-string: #a3c49b;
+  --code-number: #d4b08c;
+  --code-comment: #7a7a7a;
+}
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-canvas: var(--sm-canvas);
+  --color-panel: var(--sm-panel);
+  --color-card: var(--sm-card);
+  --color-code: var(--sm-code);
+  --color-chip: var(--sm-chip);
+  --color-selected: var(--sm-selected);
+  --color-mine: var(--sm-mine);
+
+  --color-line: var(--sm-line);
+  --color-line-soft: var(--sm-line-soft);
+  --color-line-strong: var(--sm-line-strong);
+
+  --color-fg-strong: var(--sm-fg-strong);
+  --color-fg: var(--sm-fg);
+  --color-fg-muted: var(--sm-fg-muted);
+  --color-fg-faint: var(--sm-fg-faint);
+
+  --color-ok: var(--sm-ok);
+  --color-ok-bg: var(--sm-ok-bg);
+  --color-warn: var(--sm-warn);
+  --color-warn-bg: var(--sm-warn-bg);
+  --color-bad: var(--sm-bad);
+  --color-bad-bg: var(--sm-bad-bg);
+
+  /* Primary actions are the inverse of the page: near-black on light, near-white on dark. */
+  --color-accent: var(--sm-fg-strong);
+  --color-on-accent: var(--sm-canvas);
+}
+
+@theme {
+  --font-sans: "Noto Sans Variable", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, monospace;
+
+  /* Generous line-height by default, also for the small sizes. */
+  --text-xs--line-height: 1.7;
+  --text-sm--line-height: 1.7;
+  --text-base--line-height: 1.7;
+  --text-lg--line-height: 1.6;
+  --text-xl--line-height: 1.5;
+  --text-2xl--line-height: 1.4;
+  --leading-relaxed: 1.75;
+}
+
+html,
+body {
+  background: var(--sm-canvas);
+  color: var(--sm-fg);
+  font-family: var(--font-sans);
+  line-height: 1.7;
+}
+
+/* Shiki output: the theme writes var(--code-*) colours, so only the block itself needs styling. */
+.shiki,
+.shiki code {
+  font-family: var(--font-mono);
+  color: var(--code-plain);
+}
+
+/* Show comment button only for the innermost hovered CommentableBlock (direct child combinators prevent ancestor rules from leaking into nested blocks). */
+[data-block-id]:hover:not(:has([data-block-id]:hover)) > [data-block-actions] > [data-block-comment-btn] {
+  opacity: 1;
+  pointer-events: auto;
+}
