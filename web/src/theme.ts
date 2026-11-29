@@ -23,6 +23,10 @@ const listeners = new Set<() => void>();
 
 function apply(mode: ThemeMode) {
   document.documentElement.dataset.theme = mode;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute("content", mode === "light" ? "#fafafa" : "#161616");
+  }
 }
 
 apply(current);

@@ -149,18 +149,22 @@ export interface ActionResult<T = void> {
   error?: string;
 }
 
+export type MobilePane = "view" | "tree" | "chat";
+
 export interface ShowMeStore {
   session: SessionState | null;
   sessions: SessionSummary[];
   sessionsLoaded: boolean;
   emptyServerState: boolean;
   activeNodeId: string;
+  mobilePane: MobilePane;
   connectionStatus: "idle" | "connecting" | "connected" | "error";
   connectionError: string | null;
   draftReferences: BlockReference[];
   highlightedBlockId: string | null;
   chatFocusNonce: number;
 
+  setMobilePane: (pane: MobilePane) => void;
   setSessionSnapshot: (session: SessionState) => void;
   setSessions: (sessions: SessionSummary[]) => void;
   applyEvent: (event: ServerEvent) => void;
@@ -192,6 +196,7 @@ const INITIAL_STATE = {
   sessionsLoaded: false,
   emptyServerState: false,
   activeNodeId: "root",
+  mobilePane: "view" as MobilePane,
   connectionStatus: "idle" as const,
   connectionError: null as string | null,
   draftReferences: [] as BlockReference[],
@@ -201,6 +206,10 @@ const INITIAL_STATE = {
 
 export const useShowMeStore = create<ShowMeStore>((set, get) => ({
   ...INITIAL_STATE,
+
+  setMobilePane(pane) {
+    set({ mobilePane: pane });
+  },
 
   setSessionSnapshot(session) {
     let resolvedNodeId = session.rootNodeId;
@@ -566,6 +575,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       highlightedBlockId: null,
       emptyServerState: false,
       activeNodeId: "root",
+      mobilePane: "view",
     });
     if (mode !== "none") {
       syncSessionAndNodeToUrl(sessionId, "root", mode);
@@ -603,6 +613,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       sessions: upsertSummary(state.sessions, summaryFromSession(created)),
       emptyServerState: false,
       activeNodeId: created.rootNodeId,
+      mobilePane: "view",
       draftReferences: [],
       highlightedBlockId: null,
       connectionStatus: "connected",
@@ -684,7 +695,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     set((state) => {
       if (!state.session?.nodes[nodeId]) return state;
       switched = true;
-      return { activeNodeId: nodeId };
+      return { activeNodeId: nodeId, mobilePane: "view" };
     });
     if (switched && mode !== "none") {
       syncNodeIdToUrl(nodeId, mode);
@@ -697,6 +708,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       return {
         draftReferences: exists ? state.draftReferences : [...state.draftReferences, ref],
         chatFocusNonce: state.chatFocusNonce + 1,
+        mobilePane: "chat",
       };
     });
   },
@@ -716,6 +728,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     set({
       activeNodeId: ref.nodeId,
       highlightedBlockId: ref.blockId,
+      mobilePane: "view",
     });
     syncNodeIdToUrl(ref.nodeId, "push");
     highlightTimer = setTimeout(() => {
@@ -743,7 +756,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     const data = (await res.json()) as { node: ExplorationNode };
     if (data.node) {
       get().applyEvent({ type: "node.created", node: data.node });
-      set({ activeNodeId: data.node.id });
+      set({ activeNodeId: data.node.id, mobilePane: "view" });
       syncNodeIdToUrl(data.node.id, "push");
     }
   },
@@ -770,7 +783,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     const data = (await res.json()) as { node: ExplorationNode; created: boolean };
     if (data.node) {
       get().applyEvent({ type: "node.created", node: data.node });
-      set({ activeNodeId: data.node.id });
+      set({ activeNodeId: data.node.id, mobilePane: "view" });
       syncNodeIdToUrl(data.node.id, "push");
     }
   },
@@ -822,7 +835,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     if (data.node) {
       get().applyEvent({ type: "node.created", node: data.node });
       get().applyEvent({ type: "chat.promoted", messageId, nodeId: data.node.id });
-      set({ activeNodeId: data.node.id });
+      set({ activeNodeId: data.node.id, mobilePane: "view" });
       syncNodeIdToUrl(data.node.id, "push");
     }
   },

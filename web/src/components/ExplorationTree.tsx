@@ -77,6 +77,7 @@ function TreeNodeItem({
 export function ExplorationTree() {
   const session = useShowMeStore((s) => s.session);
   const activeNodeId = useShowMeStore((s) => s.activeNodeId);
+  const mobilePane = useShowMeStore((s) => s.mobilePane);
   const addRoot = useShowMeStore((s) => s.addRoot);
 
   const [adding, setAdding] = useState(false);
@@ -107,7 +108,9 @@ export function ExplorationTree() {
   return (
     <aside
       aria-label="Exploration Tree"
-      className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-panel"
+      className={`${
+        mobilePane === "tree" ? "flex w-full" : "hidden"
+      } h-full shrink-0 flex-col border-r border-line bg-panel lg:flex lg:w-64`}
     >
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
         <div className="flex items-center gap-2">

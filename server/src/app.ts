@@ -38,6 +38,7 @@ const MIME_TYPES: Record<string, string> = {
   ".mjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -143,7 +144,15 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
   });
 
   app.get("/open", async (c) => {
-    const rawUrl = c.req.query("url")?.trim() ?? "";
+    let rawUrl = c.req.query("url")?.trim() ?? "";
+    if (!rawUrl) {
+      // Android PWA Web Share Target often passes the shared link inside `text`
+      const sharedText = c.req.query("text")?.trim() ?? "";
+      const extracted = sharedText.match(/https:\/\/[^\s<>"{}|\\^`[\]]+/i);
+      if (extracted) {
+        rawUrl = extracted[0]!.replace(/[.,;:!?)]+$/, "");
+      }
+    }
     const pr = parseGitHubPrUrl(rawUrl);
     const webUrl = pr ? null : parsePublicWebUrl(rawUrl);
 
@@ -462,9 +471,15 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
       ) {
         const ext = path.extname(candidate).toLowerCase();
         const body = fs.readFileSync(candidate);
+        const headers: Record<string, string> = {
+          "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+        };
+        if (safeRel === "sw.js" || safeRel === "manifest.webmanifest") {
+          headers["Cache-Control"] = "no-cache";
+        }
         return new Response(body, {
           status: 200,
-          headers: { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" },
+          headers,
         });
       }
 

@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
 import { Renderer, type ActionEvent } from "@openuidev/react-lang";
 import type { AgentDriverId } from "@showme/shared";
-import { AlertCircle, ExternalLink, Globe, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  BookOpen,
+  ChevronRight,
+  ExternalLink,
+  FolderTree,
+  Globe,
+  Loader2,
+  MessageSquare,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import { ChatSidebar } from "./components/ChatSidebar";
 import { ExplorationTree } from "./components/ExplorationTree";
 import { HeaderBreadcrumbs } from "./components/HeaderBreadcrumbs";
@@ -10,6 +21,7 @@ import { showMeReactLibrary } from "./openui/library";
 import {
   clearConfirmUrlFromUrl,
   getActiveRootNode,
+  getBreadcrumbTrail,
   readConfirmUrlFromUrl,
   readNodeIdFromUrl,
   readSessionIdFromUrl,
@@ -146,6 +158,9 @@ export function App({ autoConnect = true }: AppProps) {
   const session = useShowMeStore((s) => s.session);
   const emptyServerState = useShowMeStore((s) => s.emptyServerState);
   const activeNodeId = useShowMeStore((s) => s.activeNodeId);
+  const mobilePane = useShowMeStore((s) => s.mobilePane);
+  const setMobilePane = useShowMeStore((s) => s.setMobilePane);
+  const draftReferences = useShowMeStore((s) => s.draftReferences);
   const connectionStatus = useShowMeStore((s) => s.connectionStatus);
   const connectionError = useShowMeStore((s) => s.connectionError);
   const bootstrap = useShowMeStore((s) => s.bootstrap);
@@ -205,6 +220,10 @@ export function App({ autoConnect = true }: AppProps) {
   const activeRoot = getActiveRootNode(session, activeNodeId);
   const activeSource = activeRoot?.source ?? session?.source;
   const activeSourceError = activeRoot?.sourceError ?? session?.sourceError;
+  const trail = session ? getBreadcrumbTrail(session.nodes, activeNodeId) : [];
+  const nodeCount = session ? Object.keys(session.nodes).length : 0;
+  const chatBadgeCount =
+    draftReferences.length > 0 ? draftReferences.length : (session?.messages.length ?? 0);
 
   const handleOpenUiAction = (event: ActionEvent) => {
     if (event.type === "explore_drilldown") {
@@ -227,14 +246,42 @@ export function App({ autoConnect = true }: AppProps) {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-canvas text-fg">
       <HeaderBreadcrumbs />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <ExplorationTree />
 
-        <main className="flex-1 overflow-y-auto px-8 py-8">
-          <div className="mx-auto max-w-4xl space-y-6">
+        <main
+          className={`${
+            mobilePane === "view" ? "block" : "hidden lg:block"
+          } min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8`}
+        >
+          <div className="mx-auto max-w-4xl space-y-5 lg:space-y-6">
+            {trail.length > 1 && (
+              <nav
+                aria-label="Mobile breadcrumb"
+                className="flex items-center gap-1 overflow-x-auto pb-1 text-xs md:hidden"
+              >
+                {trail.map((node, idx) => {
+                  const isLast = idx === trail.length - 1;
+                  return (
+                    <div key={node.id} className="flex shrink-0 items-center gap-1">
+                      {idx > 0 && <ChevronRight className="h-3 w-3 text-fg-faint" />}
+                      <button
+                        type="button"
+                        onClick={() => selectNode(node.id)}
+                        className={`max-w-[180px] truncate rounded-md px-2 py-0.5 cursor-pointer ${
+                          isLast ? "bg-chip font-medium text-fg-strong" : "text-fg-muted"
+                        }`}
+                      >
+                        {node.title}
+                      </button>
+                    </div>
+                  );
+                })}
+              </nav>
+            )}
             {connectionError && !session && (
               <div className="flex items-start gap-3 rounded-xl border border-bad/30 bg-bad-bg p-4 text-sm text-fg">
                 <AlertCircle className="mt-1 h-4 w-4 shrink-0 text-bad" />
@@ -370,6 +417,72 @@ export function App({ autoConnect = true }: AppProps) {
 
         <ChatSidebar />
       </div>
+
+      <nav
+        aria-label="Mobile navigation"
+        className="grid shrink-0 grid-cols-3 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane("tree")}
+          aria-pressed={mobilePane === "tree"}
+          className={`relative flex min-h-12 items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            mobilePane === "tree" ? "text-fg-strong" : "text-fg-muted"
+          }`}
+        >
+          {mobilePane === "tree" && (
+            <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-fg-strong" />
+          )}
+          <FolderTree className="h-4 w-4" />
+          <span>Tree</span>
+          {nodeCount > 1 && (
+            <span className="rounded-full bg-chip px-1.5 py-0.5 text-[10px] leading-none text-fg-muted">
+              {nodeCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane("view")}
+          aria-pressed={mobilePane === "view"}
+          className={`relative flex min-h-12 items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            mobilePane === "view" ? "text-fg-strong" : "text-fg-muted"
+          }`}
+        >
+          {mobilePane === "view" && (
+            <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-fg-strong" />
+          )}
+          <BookOpen className="h-4 w-4" />
+          <span>View</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane("chat")}
+          aria-pressed={mobilePane === "chat"}
+          className={`relative flex min-h-12 items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            mobilePane === "chat" ? "text-fg-strong" : "text-fg-muted"
+          }`}
+        >
+          {mobilePane === "chat" && (
+            <span className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-fg-strong" />
+          )}
+          <MessageSquare className="h-4 w-4" />
+          <span>Chat</span>
+          {chatBadgeCount > 0 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${
+                draftReferences.length > 0
+                  ? "bg-accent text-on-accent"
+                  : "bg-chip text-fg-muted"
+              }`}
+            >
+              {chatBadgeCount}
+            </span>
+          )}
+        </button>
+      </nav>
     </div>
   );
 }

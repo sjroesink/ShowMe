@@ -16,6 +16,7 @@ const SECONDARY_BUTTON =
 
 export function ChatSidebar() {
   const session = useShowMeStore((s) => s.session);
+  const mobilePane = useShowMeStore((s) => s.mobilePane);
   const draftReferences = useShowMeStore((s) => s.draftReferences);
   const chatFocusNonce = useShowMeStore((s) => s.chatFocusNonce);
   const removeDraftReference = useShowMeStore((s) => s.removeDraftReference);
@@ -59,7 +60,9 @@ export function ChatSidebar() {
   return (
     <aside
       aria-label="Chat and Comments"
-      className="flex h-full w-96 shrink-0 flex-col border-l border-line bg-panel"
+      className={`${
+        mobilePane === "chat" ? "flex w-full" : "hidden"
+      } h-full shrink-0 flex-col border-l border-line bg-panel lg:flex lg:w-96`}
     >
       <div className="flex items-center gap-2 px-5 pb-2 pt-4">
         <MessageSquare className="h-4 w-4 text-fg-muted" />

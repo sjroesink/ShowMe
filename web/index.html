@@ -2,10 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>ShowMe — Interactive Review Explorer</title>
+    <meta name="description" content="Interactive OpenUI explainer for GitHub pull requests, web pages, and code." />
+    <meta name="theme-color" content="#161616" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ShowMe" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <script>
-      // Set the theme before the first paint so a light-mode user never sees a dark flash.
+      // Set the theme and status-bar color before the first paint so light-mode users never see a dark flash.
       (function () {
         var mode = null;
         try {
@@ -15,6 +24,10 @@
           mode = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         }
         document.documentElement.dataset.theme = mode;
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.setAttribute("content", mode === "light" ? "#fafafa" : "#161616");
+        }
       })();
     </script>
   </head>

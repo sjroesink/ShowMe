@@ -135,6 +135,7 @@ body {
   color: var(--sm-fg);
   font-family: var(--font-sans);
   line-height: 1.7;
+  overscroll-behavior-y: none;
 }
 
 /* Shiki output: the theme writes var(--code-*) colours, so only the block itself needs styling. */
@@ -148,4 +149,12 @@ body {
 [data-block-id]:hover:not(:has([data-block-id]:hover)) > [data-block-actions] > [data-block-comment-btn] {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* On touch devices without hover, keep block comment icons subtly visible and tappable. */
+@media (hover: none) {
+  [data-block-id] > [data-block-actions] > [data-block-comment-btn] {
+    opacity: 0.6;
+    pointer-events: auto;
+  }
 }

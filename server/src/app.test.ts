@@ -344,6 +344,15 @@ describe("Hono HTTP & SSE API", () => {
       );
       expect(await manager.listSummaries()).toHaveLength(0);
 
+      // 3c. Android PWA Web Share Target passes URL inside `text` param
+      const sharedOpen = await app.request(
+        `/open?text=${encodeURIComponent("Interesting article https://news.ycombinator.com/item?id=999.")}`,
+      );
+      expect(sharedOpen.status).toBe(302);
+      expect(sharedOpen.headers.get("Location")).toBe(
+        "/?confirmUrl=https%3A%2F%2Fnews.ycombinator.com%2Fitem%3Fid%3D999",
+      );
+
       // Rejects invalid agent query param
       const badAgentRes = await app.request(
         `/open?url=${encodeURIComponent(prUrl)}&agent=unknown`,

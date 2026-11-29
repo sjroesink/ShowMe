@@ -17,18 +17,18 @@ export function HeaderBreadcrumbs() {
   const activeSource = activeRoot?.source ?? session?.source;
 
   return (
-    <header className="flex items-center justify-between gap-4 border-b border-line bg-panel py-1.5 pl-5 pr-3">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] sm:gap-4 lg:pl-5 lg:pr-3">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <div className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-fg-strong">
           <Sparkles className="h-4 w-4" />
-          <span>ShowMe</span>
+          <span className="hidden sm:inline">ShowMe</span>
         </div>
 
         <SessionSwitcher />
 
-        {trail.length > 0 && <span className="text-fg-faint">/</span>}
+        {trail.length > 0 && <span className="hidden text-fg-faint md:inline">/</span>}
 
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 overflow-x-auto md:flex">
           {trail.map((node, idx) => {
             const isLast = idx === trail.length - 1;
             return (

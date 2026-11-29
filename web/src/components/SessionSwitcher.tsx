@@ -185,7 +185,7 @@ export function SessionSwitcher() {
         onClick={toggleOpen}
         aria-label="Session switcher"
         aria-expanded={open}
-        className="inline-flex max-w-[210px] items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-line-strong hover:bg-chip cursor-pointer"
+        className="inline-flex max-w-[175px] items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:border-line-strong hover:bg-chip cursor-pointer sm:max-w-[210px]"
       >
         <History className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
         <span className="truncate">{activeLabel}</span>
@@ -196,7 +196,7 @@ export function SessionSwitcher() {
         <div
           role="dialog"
           aria-label="Saved sessions"
-          className="absolute left-0 top-full z-50 mt-2 w-96 overflow-hidden rounded-xl border border-line bg-panel shadow-2xl shadow-black/20 dark:shadow-black/60"
+          className="fixed inset-x-3 top-12 z-50 max-h-[calc(100dvh-4.5rem)] overflow-y-auto rounded-xl border border-line bg-panel shadow-2xl shadow-black/20 dark:shadow-black/60 sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-96 sm:overflow-hidden"
         >
           <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
             <span className="text-[13px] font-semibold text-fg-strong">

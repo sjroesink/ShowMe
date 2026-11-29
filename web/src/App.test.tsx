@@ -574,4 +574,30 @@ describe("ShowMe 3-pane App (Tree, OpenUI, Chat & Block References)", () => {
     });
     expect(useShowMeStore.getState().session?.messages[1]?.status).toBe("streaming");
   });
+
+  it("switches mobile navigation panes cleanly between Tree, View, and Chat", () => {
+    const session = buildFixtureSession();
+    useShowMeStore.getState().setSessionSnapshot(session);
+    render(<App autoConnect={false} />);
+
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    const treeTab = within(mobileNav).getByRole("button", { name: /Tree/i });
+    const viewTab = within(mobileNav).getByRole("button", { name: /View/i });
+    const chatTab = within(mobileNav).getByRole("button", { name: /Chat/i });
+
+    expect(viewTab).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(treeTab);
+    expect(useShowMeStore.getState().mobilePane).toBe("tree");
+    expect(treeTab).toHaveAttribute("aria-pressed", "true");
+
+    // Selecting a node in the tree switches mobile pane back to View
+    fireEvent.click(screen.getByRole("button", { name: /^Token Refresh$/i }));
+    expect(useShowMeStore.getState().mobilePane).toBe("view");
+
+    // Switching to Chat tab activates Chat pane
+    fireEvent.click(chatTab);
+    expect(useShowMeStore.getState().mobilePane).toBe("chat");
+    expect(chatTab).toHaveAttribute("aria-pressed", "true");
+  });
 });
