@@ -29,7 +29,7 @@ function createMockCodexAppServer() {
     stdout.write(`${JSON.stringify(msg)}\n`);
   };
 
-  let forkCounter = 0;
+  let threadCounter = 0;
   let turnCounter = 0;
 
   const rl = readline.createInterface({ input: stdin, crlfDelay: Infinity });
@@ -40,10 +40,15 @@ function createMockCodexAppServer() {
     if (msg.method === "initialize") {
       send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "codex-test" } });
     } else if (msg.method === "thread/start") {
-      send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "thread_root" } } });
+      threadCounter += 1;
+      const id = threadCounter === 1 ? "thread_root" : `thread_${threadCounter}`;
+      send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id } } });
     } else if (msg.method === "thread/fork") {
-      forkCounter += 1;
-      send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: `thread_fork_${forkCounter}` } } });
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32000, message: `no rollout found for thread id ${msg.params?.threadId}` },
+      });
     } else if (msg.method === "turn/start") {
       turnCounter += 1;
       const turnId = `turn_${turnCounter}`;
@@ -124,7 +129,7 @@ describe("CodexAppServerDriver", () => {
     const approvalReply = mock.received.find((m) => m.id === "srv_req_1");
     expect(approvalReply?.result).toEqual({ decision: "decline" });
 
-    // Stream chat -> forks a thread
+    // Stream chat -> starts a dedicated ephemeral chat thread (never calls thread/fork on ephemeral threads)
     const chatDeltas: string[] = [];
     const chatRes = await driver.streamChat(
       {
@@ -139,7 +144,8 @@ describe("CodexAppServerDriver", () => {
       (d) => chatDeltas.push(d),
     );
     expect(chatRes.content).toBe("Chat reply!");
-    expect(mock.received.some((m) => m.method === "thread/fork")).toBe(true);
+    expect(mock.received.filter((m) => m.method === "thread/start").length).toBeGreaterThanOrEqual(2);
+    expect(mock.received.some((m) => m.method === "thread/fork")).toBe(false);
 
     // Test turn/interrupt cancellation
     const cancelPromise = driver.streamNode(

@@ -117,12 +117,18 @@ export class CodexAppServerDriver implements AgentDriver {
     });
     this.sendNotification("initialized", {});
 
+    this.rootThreadId = await this.startEphemeralThread(
+      buildOpenUiSystemPrompt({ mode: "overview" }),
+    );
+  }
+
+  private async startEphemeralThread(developerInstructions: string): Promise<string> {
     const threadRes = await this.sendRpc("thread/start", {
-      cwd: ctx.workingDirectory ?? process.cwd(),
+      cwd: this.sessionCtx?.workingDirectory ?? process.cwd(),
       model: this.model ?? null,
       sandbox: "read-only",
       approvalPolicy: "never",
-      developerInstructions: buildOpenUiSystemPrompt({ mode: "overview" }),
+      developerInstructions,
       ephemeral: true,
     });
 
@@ -130,7 +136,7 @@ export class CodexAppServerDriver implements AgentDriver {
     if (typeof threadId !== "string" || !threadId) {
       throw new Error("Codex app-server did not return a valid thread ID from thread/start.");
     }
-    this.rootThreadId = threadId;
+    return threadId;
   }
 
   async streamNode(
@@ -142,36 +148,14 @@ export class CodexAppServerDriver implements AgentDriver {
     }
 
     let threadId = this.rootThreadId;
-    if (req.isRoot && req.nodeId !== "root") {
-      // Independent additional root gets a clean thread
-      const newThreadRes = await this.sendRpc("thread/start", {
-        cwd: this.sessionCtx?.workingDirectory ?? process.cwd(),
-        model: this.model ?? null,
-        sandbox: "read-only",
-        approvalPolicy: "never",
-        developerInstructions: buildOpenUiSystemPrompt({ mode: "overview" }),
-        ephemeral: true,
-      });
-      threadId = newThreadRes?.thread?.id ?? newThreadRes?.threadId;
-      if (typeof threadId !== "string" || !threadId) {
-        throw new Error("Codex app-server failed to start thread for new root.");
-      }
-    } else if (!req.isRoot || this.activeTurnsByThread.has(this.rootThreadId)) {
-      const forkRes = await this.sendRpc("thread/fork", {
-        threadId: this.rootThreadId,
-        cwd: this.sessionCtx?.workingDirectory ?? process.cwd(),
-        sandbox: "read-only",
-        approvalPolicy: "never",
-        developerInstructions: buildOpenUiSystemPrompt({
+    if (req.nodeId !== "root" || !req.isRoot || this.activeTurnsByThread.has(this.rootThreadId)) {
+      // Start a fresh ephemeral thread instead of thread/fork: ephemeral threads have no
+      // persisted rollout file on disk, so thread/fork fails with "no rollout found".
+      threadId = await this.startEphemeralThread(
+        buildOpenUiSystemPrompt({
           mode: req.isRoot ? "overview" : "drilldown",
         }),
-        ephemeral: true,
-        excludeTurns: true,
-      });
-      threadId = forkRes?.thread?.id ?? forkRes?.threadId;
-      if (typeof threadId !== "string" || !threadId) {
-        throw new Error("Codex app-server failed to fork thread.");
-      }
+      );
     }
 
     const prompt = buildNodeUserPrompt(req);
@@ -195,25 +179,13 @@ export class CodexAppServerDriver implements AgentDriver {
     }
 
     if (!this.chatThreadId || this.activeTurnsByThread.has(this.chatThreadId)) {
-      const forkRes = await this.sendRpc("thread/fork", {
-        threadId: this.rootThreadId,
-        cwd: this.sessionCtx?.workingDirectory ?? process.cwd(),
-        sandbox: "read-only",
-        approvalPolicy: "never",
-        developerInstructions: CHAT_SYSTEM_PROMPT,
-        ephemeral: true,
-        excludeTurns: true,
-      });
-      const forkedId = forkRes?.thread?.id ?? forkRes?.threadId;
-      if (typeof forkedId !== "string" || !forkedId) {
-        throw new Error("Codex app-server failed to fork chat thread.");
-      }
+      const chatId = await this.startEphemeralThread(CHAT_SYSTEM_PROMPT);
       if (!this.chatThreadId) {
-        this.chatThreadId = forkedId;
+        this.chatThreadId = chatId;
       }
       const content = await this.executeTurn({
         requestId: req.requestId,
-        threadId: forkedId,
+        threadId: chatId,
         prompt: buildChatUserPrompt(req, this.sessionCtx?.sourceContext),
         mode: "chat",
         onDelta,
