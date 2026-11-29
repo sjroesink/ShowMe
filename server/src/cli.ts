@@ -35,8 +35,10 @@ export interface ParsedCliArgs {
   prompt?: string;
   agent?: AgentDriverId;
   model?: string;
+  host: string;
   port: number;
   portExplicit: boolean;
+  allowLocalPaths: boolean;
   noOpen: boolean;
   help: boolean;
   list: boolean;
@@ -50,11 +52,43 @@ export interface ParsedCliArgs {
   forceNew: boolean;
 }
 
-export function parseCliArgs(argv: string[]): ParsedCliArgs {
+function isTruthyEnv(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
+export function parseCliArgs(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): ParsedCliArgs {
   let agent: AgentDriverId | undefined;
-  let model: string | undefined;
+  const envAgent = env.SHOWME_AGENT?.trim();
+  if (envAgent) {
+    const parsedEnvAgent = AgentDriverIdSchema.safeParse(envAgent);
+    if (!parsedEnvAgent.success) {
+      throw new Error(
+        `Invalid SHOWME_AGENT value '${envAgent}'. Expected 'claude' or 'codex'.`,
+      );
+    }
+    agent = parsedEnvAgent.data;
+  }
+
+  let model: string | undefined = env.SHOWME_MODEL?.trim() || undefined;
+  let host = env.SHOWME_HOST?.trim() || "127.0.0.1";
   let port = DEFAULT_SHOWME_PORT;
   let portExplicit = false;
+
+  const envPort = env.SHOWME_PORT?.trim();
+  if (envPort) {
+    const num = Number.parseInt(envPort, 10);
+    if (!Number.isFinite(num) || num < 0 || num > 65535) {
+      throw new Error(`Invalid SHOWME_PORT value '${envPort}'.`);
+    }
+    port = num;
+    portExplicit = true;
+  }
+
+  let allowLocalPaths = !isTruthyEnv(env.SHOWME_DISABLE_LOCAL_PATHS);
   let noOpen = false;
   let help = false;
   let list = false;
@@ -74,6 +108,8 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       help = true;
     } else if (arg === "--no-open") {
       noOpen = true;
+    } else if (arg === "--no-local-paths") {
+      allowLocalPaths = false;
     } else if (arg === "--list" || arg === "-l") {
       list = true;
     } else if (arg === "--new") {
@@ -81,6 +117,14 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     } else if (arg === "--serve") {
       serveMode = true;
       noOpen = true;
+    } else if (arg === "--host") {
+      const val = argv[++i]?.trim();
+      if (!val) throw new Error("Missing value for --host <address>");
+      host = val;
+    } else if (arg.startsWith("--host=")) {
+      const val = arg.slice("--host=".length).trim();
+      if (!val) throw new Error("Missing value for --host=<address>");
+      host = val;
     } else if (arg === "--install-protocol") {
       installProtocol = true;
     } else if (arg === "--uninstall-protocol") {
@@ -164,8 +208,10 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     prompt,
     agent,
     model,
+    host,
     port,
     portExplicit,
+    allowLocalPaths,
     noOpen,
     help,
     list,
@@ -187,9 +233,10 @@ export function formatCliHelp(): string {
     "Usage:",
     "  show-me                                   Resume most recent saved session (or open new-session view)",
     "  show-me <github-pr-url> [prompt] [opts]   Explore PR (auto-resumes existing session unless --new)",
+    "  show-me <https-url> [prompt] [opts]       Explore a public https:// web page",
     "  show-me <local-path> [prompt] [opts]      Explore local file or directory",
     '  show-me "<freeform prompt>" [opts]        Explore a technical question',
-    "  show-me --serve [--port 4173]             Run local server in the background for browser/userscript launches",
+    "  show-me --serve [--host 0.0.0.0]          Run HTTP server for browser/userscript or container hosting",
     "  show-me --install-protocol                Register Windows showme:// protocol handler (HKCU, no admin)",
     "  show-me --uninstall-protocol              Remove Windows showme:// protocol handler",
     "  show-me --list                            List saved sessions",
@@ -197,18 +244,20 @@ export function formatCliHelp(): string {
     "  show-me --rename <id|name> <new-name>     Rename a saved session",
     "",
     "Options:",
-    "  --agent, -a <claude|codex>  Select local CLI agent driver (auto-detects by default)",
-    "  --model, -m <name>          Optional model override passed to the CLI driver",
+    "  --agent, -a <claude|codex>  Select local CLI agent driver (env: SHOWME_AGENT)",
+    "  --model, -m <name>          Optional model override passed to the CLI driver (env: SHOWME_MODEL)",
     "  --name, -n <name>           Assign a custom name to the session",
     "  --resume, -r <id|name>      Resume a saved session by generated ID or custom name",
     "  --rename <id|name> <name>   Rename a saved session without launching the browser",
     "  --list, -l                  List saved sessions and exit",
     "  --new                       Force creating a new session even if a matching saved one exists",
-    `  --serve                     Run local HTTP server without opening a browser (default port: ${DEFAULT_SHOWME_PORT})`,
+    `  --serve                     Run HTTP server without opening a browser (default port: ${DEFAULT_SHOWME_PORT})`,
+    "  --host <address>            Bind host address (default: 127.0.0.1, env: SHOWME_HOST)",
+    "  --no-local-paths            Disable reading local filesystem paths via API/CLI (env: SHOWME_DISABLE_LOCAL_PATHS=1)",
     "  --install-protocol          Register Windows per-user showme:// protocol handler for cold-start fallback",
     "  --uninstall-protocol        Unregister Windows per-user showme:// protocol handler",
     "  --handle-url <uri>          Internal entry point used by the OS showme:// protocol handler",
-    `  --port, -p <number>         Local HTTP port (default: ${DEFAULT_SHOWME_PORT}, falls back to free port if busy)`,
+    `  --port, -p <number>         HTTP port (default: ${DEFAULT_SHOWME_PORT}, env: SHOWME_PORT)`,
     "  --no-open                   Start server and print URL without opening the browser",
     "  --help, -h                  Show this help message",
   ].join("\n");
@@ -230,6 +279,7 @@ export function formatSessionList(summaries: SessionSummary[]): string {
 
 async function bindServerWithFallback(
   fetchHandler: ReturnType<typeof createApp>["fetch"],
+  host: string,
   port: number,
   allowEphemeralFallback: boolean,
 ): Promise<ReturnType<typeof serve>> {
@@ -237,7 +287,7 @@ async function bindServerWithFallback(
     new Promise((resolve, reject) => {
       const candidate = serve({
         fetch: fetchHandler,
-        hostname: "127.0.0.1",
+        hostname: host,
         port: requestedPort,
       });
       candidate.once("listening", () => resolve(candidate));
@@ -257,6 +307,7 @@ async function bindServerWithFallback(
 
 export interface RunningShowMeServer {
   url: string;
+  host: string;
   port: number;
   sessionId: string | null;
   resumed: boolean;
@@ -269,10 +320,12 @@ export async function startShowMeServer(opts: {
   cwd?: string;
   staticDir?: string;
   dataDir?: string;
+  publicUrl?: string;
   driverOverride?: AgentDriver;
 }): Promise<RunningShowMeServer> {
   const cwd = opts.cwd ?? process.cwd();
   const repository = new SessionRepository(opts.dataDir);
+  const allowLocalPaths = opts.args.allowLocalPaths;
 
   const driverFactory: LazyDriverFactory = async (preferred?: AgentDriverId) => {
     if (opts.driverOverride) return opts.driverOverride;
@@ -287,6 +340,7 @@ export async function startShowMeServer(opts: {
     repository,
     driverFactory,
     cwd,
+    allowLocalPaths,
   });
 
   let activeSession: ShowMeSession | null = null;
@@ -304,6 +358,7 @@ export async function startShowMeServer(opts: {
     const hydrated = ShowMeSession.fromPersisted(found, {
       driverFactory,
       cwd,
+      allowLocalPaths,
       onPersist: (st) => repository.save(st),
     });
     manager.register(hydrated, true);
@@ -321,6 +376,7 @@ export async function startShowMeServer(opts: {
         const hydrated = ShowMeSession.fromPersisted(matched, {
           driverFactory,
           cwd,
+          allowLocalPaths,
           onPersist: (st) => repository.save(st),
         });
         manager.register(hydrated, true);
@@ -348,6 +404,7 @@ export async function startShowMeServer(opts: {
         driver,
         driverFactory,
         cwd,
+        allowLocalPaths,
         initialTitle: placeholder.title,
         initialSource: placeholder.source,
         onPersist: (st) => repository.save(st),
@@ -356,6 +413,7 @@ export async function startShowMeServer(opts: {
             target: opts.args.target,
             prompt: opts.args.prompt,
             cwd,
+            allowLocalPaths,
             onStage2Change: (status, err) => {
               sessionRef?.setStage2Status(status, err);
             },
@@ -375,6 +433,7 @@ export async function startShowMeServer(opts: {
         const hydrated = ShowMeSession.fromPersisted(loaded, {
           driverFactory,
           cwd,
+          allowLocalPaths,
           onPersist: (st) => repository.save(st),
         });
         manager.register(hydrated, true);
@@ -390,16 +449,24 @@ export async function startShowMeServer(opts: {
   );
   const app = createApp(manager, {
     staticDir: opts.staticDir ?? defaultStaticDir,
+    publicUrl: opts.publicUrl,
   });
 
   const allowEphemeralFallback = !opts.args.portExplicit && !opts.args.serve;
-  const server = await bindServerWithFallback(app.fetch, opts.args.port, allowEphemeralFallback);
+  const server = await bindServerWithFallback(
+    app.fetch,
+    opts.args.host,
+    opts.args.port,
+    allowEphemeralFallback,
+  );
 
   const address = server.address() as AddressInfo;
+  const displayHost =
+    opts.args.host === "0.0.0.0" || opts.args.host === "::" ? "127.0.0.1" : opts.args.host;
   const sessionId = activeSession?.id ?? null;
   const url = sessionId
-    ? `http://127.0.0.1:${address.port}/?session=${sessionId}`
-    : `http://127.0.0.1:${address.port}/`;
+    ? `http://${displayHost}:${address.port}/?session=${sessionId}`
+    : `http://${displayHost}:${address.port}/`;
 
   if (activeSession && !resumed) {
     void activeSession.start();
@@ -412,6 +479,7 @@ export async function startShowMeServer(opts: {
   const state = activeSession?.getState();
   return {
     url,
+    host: opts.args.host,
     port: address.port,
     sessionId,
     resumed,
@@ -520,7 +588,7 @@ async function main(): Promise<void> {
     }
   }
 
-  if (args.serve && (await isServerHealthy(args.port))) {
+  if (args.serve && args.host === "127.0.0.1" && (await isServerHealthy(args.port))) {
     console.log(`ShowMe is already serving at http://127.0.0.1:${args.port}/`);
     process.exit(0);
     return;
@@ -529,8 +597,14 @@ async function main(): Promise<void> {
   try {
     const running = await startShowMeServer({ args });
     if (args.serve) {
-      console.log(`ShowMe server listening at http://127.0.0.1:${running.port}/`);
-      console.log(`Install GitHub userscript: http://127.0.0.1:${running.port}/showme-github.user.js`);
+      const publicBase =
+        process.env.SHOWME_PUBLIC_URL?.trim().replace(/\/+$/, "") ||
+        `http://${running.host === "0.0.0.0" || running.host === "::" ? "127.0.0.1" : running.host}:${running.port}`;
+      console.log(`ShowMe server listening on ${running.host}:${running.port} (${publicBase}/)`);
+      if (!args.allowLocalPaths) {
+        console.log("Local filesystem paths: disabled (--no-local-paths)");
+      }
+      console.log(`Install GitHub userscript: ${publicBase}/showme-github.user.js`);
     } else {
       if (running.resumed && running.resumedDisplayName) {
         console.log(

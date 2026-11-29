@@ -49,6 +49,77 @@ const MIME_TYPES: Record<string, string> = {
 export interface CreateAppOptions {
   staticDir?: string;
   userscriptPath?: string;
+  publicUrl?: string;
+}
+
+function resolvePublicOrigin(
+  reqUrl: string,
+  headers: { get(name: string): string | undefined },
+  explicitPublicUrl?: string,
+): string {
+  const configured = explicitPublicUrl?.trim() || process.env.SHOWME_PUBLIC_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to request headers
+    }
+  }
+
+  const forwardedHost = headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const hostHeader = forwardedHost || headers.get("host")?.trim();
+  if (hostHeader) {
+    const forwardedProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    let proto: "http" | "https" = "http";
+    if (forwardedProto === "https" || forwardedProto === "http") {
+      proto = forwardedProto;
+    } else {
+      try {
+        proto = new URL(reqUrl).protocol === "https:" ? "https" : "http";
+      } catch {
+        proto = "http";
+      }
+    }
+    try {
+      const parsed = new URL(`${proto}://${hostHeader}`);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to default
+    }
+  }
+
+  return "http://127.0.0.1:4173";
+}
+
+export function renderUserscriptForOrigin(template: string, origin: string): string {
+  let rendered = template.replace(
+    /const DEFAULT_SERVER_URL = "[^"]+";/,
+    `const DEFAULT_SERVER_URL = ${JSON.stringify(origin)};`,
+  );
+
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase();
+    if (
+      hostname &&
+      hostname !== "127.0.0.1" &&
+      hostname !== "localhost" &&
+      !rendered.includes(`// @connect      ${hostname}`)
+    ) {
+      rendered = rendered.replace(
+        "// @connect      localhost",
+        `// @connect      localhost\n// @connect      ${hostname}`,
+      );
+    }
+  } catch {
+    // Ignore malformed origin
+  }
+
+  return rendered;
 }
 
 export function createApp(manager: SessionManager, options: CreateAppOptions = {}): Hono {
@@ -142,7 +213,13 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
     if (!fs.existsSync(userscriptPath) || !fs.statSync(userscriptPath).isFile()) {
       return c.text("Userscript not found", 404);
     }
-    const body = fs.readFileSync(userscriptPath);
+    const template = fs.readFileSync(userscriptPath, "utf8");
+    const origin = resolvePublicOrigin(
+      c.req.url,
+      { get: (name) => c.req.header(name) },
+      options.publicUrl,
+    );
+    const body = renderUserscriptForOrigin(template, origin);
     return new Response(body, {
       status: 200,
       headers: {
@@ -268,8 +345,12 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
       return c.json({ error: "Invalid add-root request", issues: parsed.error.issues }, 400);
     }
 
-    const result = await session.addRoot(parsed.data);
-    return c.json(result, 201);
+    try {
+      const result = await session.addRoot(parsed.data);
+      return c.json(result, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   app.post("/api/sessions/:id/drilldown", async (c) => {

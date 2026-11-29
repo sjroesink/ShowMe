@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ShowMe — GitHub PR Explainer
 // @namespace    https://github.com/showme-dev/showme
-// @version      0.3.2
+// @version      0.4.0
 // @description  Adds a ShowMe button to GitHub pull request pages to open the PR in your local ShowMe server (with showme:// cold-start fallback).
 // @match        https://github.com/*
 // @grant        GM.xmlHttpRequest
@@ -67,6 +67,15 @@
 
   function buildProtocolOpenUrl(prUrl) {
     return `showme://open?url=${encodeURIComponent(prUrl)}`;
+  }
+
+  function isLocalServerUrl(baseUrl = DEFAULT_SERVER_URL) {
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase();
+      return host === "127.0.0.1" || host === "localhost" || host === "::1";
+    } catch {
+      return true;
+    }
   }
 
   function resolveGmXhr(win) {
@@ -346,10 +355,13 @@
   }
 
   function updateButtonAppearance(linkEl, prUrl, reachable, baseUrl) {
+    const localServer = isLocalServerUrl(baseUrl);
+    const useHttpDirect = reachable || !localServer;
+
     linkEl.dataset.prUrl = prUrl;
     linkEl.dataset.showmeReachable = reachable ? "true" : "false";
 
-    if (reachable) {
+    if (useHttpDirect) {
       linkEl.setAttribute("href", buildHttpOpenUrl(prUrl, baseUrl));
       linkEl.setAttribute("target", "_blank");
       linkEl.setAttribute("rel", "noopener noreferrer");
@@ -365,10 +377,12 @@
     }
     linkEl.title = reachable
       ? `Open PR in ShowMe (${baseUrl})`
-      : "Open PR in ShowMe (local server offline — will launch via showme://)";
+      : localServer
+        ? "Open PR in ShowMe (local server offline — will launch via showme://)"
+        : `Open PR in ShowMe (${baseUrl})`;
     linkEl.setAttribute(
       "aria-label",
-      reachable ? "Open pull request in ShowMe" : "Launch ShowMe for this pull request",
+      useHttpDirect ? "Open pull request in ShowMe" : "Launch ShowMe for this pull request",
     );
   }
 
@@ -527,7 +541,7 @@
         return null;
       }
 
-      if (serverReachable) {
+      if (serverReachable || !isLocalServerUrl(baseUrl)) {
         const httpUrl = buildHttpOpenUrl(prUrl, baseUrl);
         if (customOpenTab) {
           if (event && typeof event.preventDefault === "function") {
@@ -695,6 +709,7 @@
     extractCanonicalPrUrl,
     buildHttpOpenUrl,
     buildProtocolOpenUrl,
+    isLocalServerUrl,
     probeServerHealth,
     findInsertionPoint,
     createShowMeController,

@@ -89,20 +89,44 @@ Add a native **ShowMe** button directly to every GitHub Pull Request header so y
 
 | Flag / Env | Description |
 | --- | --- |
-| `--agent, -a <claude\|codex>` | Select the local CLI agent driver (auto-detects by default) |
-| `--model, -m <name>` | Optional model override passed to the selected CLI driver |
+| `--agent, -a <claude\|codex>` / `SHOWME_AGENT` | Select the local CLI agent driver (auto-detects by default) |
+| `--model, -m <name>` / `SHOWME_MODEL` | Optional model override passed to the selected CLI driver |
 | `--name, -n <name>` | Assign a custom human-readable name to the session |
 | `--resume, -r <id\|name>` | Resume a saved session by generated ID or custom name |
 | `--rename <id\|name> <new-name>` | Rename a saved session from the terminal |
 | `--list, -l` | List all saved sessions ordered by most recently updated |
 | `--new` | Force creating a fresh session even if a saved session matches the target |
-| `--serve` | Run the local HTTP server in the background without opening a browser (default port `4173`) |
+| `--serve` | Run the HTTP server without opening a browser (default port `4173`) |
+| `--host <addr>` / `SHOWME_HOST` | Bind host address (defaults to `127.0.0.1`; set `0.0.0.0` inside Docker) |
+| `--port, -p <number>` / `SHOWME_PORT` | Bind to a specific port (defaults to `4173`, falling back to a free port if busy) |
+| `--no-local-paths` / `SHOWME_DISABLE_LOCAL_PATHS=1` | Block reading local filesystem paths via API/CLI (recommended for server/Docker deployments) |
 | `--install-protocol` | Register Windows per-user `showme://` protocol handler (`HKCU\Software\Classes\showme`) |
 | `--uninstall-protocol` | Remove Windows per-user `showme://` protocol handler |
-| `--port, -p <number>` | Bind to a specific localhost port (defaults to `4173`, falling back to a free port if busy) |
 | `--no-open` | Print the local URL without opening the default browser |
 | `--help, -h` | Print CLI usage help |
 | `SHOWME_DATA_DIR` | Override the storage directory (defaults to `~/.showme`, saving sessions under `<dir>/sessions/`) |
+| `SHOWME_PUBLIC_URL` | Optional public origin (e.g. `https://showme.your-tailnet.ts.net`) injected into `/showme-github.user.js` |
+
+## Self-Hosting with Docker (Unraid + Tailscale)
+
+You can run a personal ShowMe instance on a home server (such as **Unraid**) backed directly by your **Codex** subscription (`@openai/codex` + `gh` CLI are bundled in the image) and access it privately from any laptop or phone over **Tailscale**:
+
+> **Important:** ShowMe has no built-in user login. Expose it **only** inside a private network (such as Tailscale) or behind an authenticating reverse proxy (Cloudflare Access, Authelia, Caddy basic auth). Local filesystem path loading is disabled by default in the container (`SHOWME_DISABLE_LOCAL_PATHS=1`).
+
+1. **Build and start the container** (on Unraid, mount `/mnt/user/appdata/showme` to `/data` — all persistent state lives inside that single folder: sessions under `/data/sessions`, Codex OAuth under `/data/codex`, and optional `gh` auth under `/data/gh`):
+   ```bash
+   docker compose up -d --build
+   ```
+2. **Authenticate Codex once** using headless device OAuth (persisted in `/data/codex` across container updates):
+   ```bash
+   docker exec -it showme codex login --device-auth
+   ```
+3. *(Optional)* **Authenticate `gh` CLI** if you want to review private GitHub PRs from this server:
+   ```bash
+   docker exec -it showme gh auth login
+   ```
+4. **Expose privately over Tailscale HTTPS** (e.g. Unraid Tailscale sidecar / Tailscale Serve pointing to port `4173` -> `https://showme.<your-tailnet>.ts.net`).
+5. **Install the GitHub userscript in 1 click** by opening `https://showme.<your-tailnet>.ts.net/showme-github.user.js` in your browser. ShowMe automatically injects your Tailscale origin and `@connect` host into the script — no manual editing or `showme://` protocol handler needed.
 
 ## Development Commands
 

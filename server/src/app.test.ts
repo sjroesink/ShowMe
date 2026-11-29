@@ -502,4 +502,64 @@ describe("Hono HTTP & SSE API", () => {
 
     await manager.disposeAll();
   });
+
+  it("blocks local filesystem paths on /api/sessions and /roots when allowLocalPaths is false and injects dynamic origin into /showme-github.user.js", async () => {
+    const driver = createFakeDriver();
+    const manager = new SessionManager({
+      driverFactory: async () => driver,
+      allowLocalPaths: false,
+    });
+    const app = createApp(manager);
+
+    // 1. Local paths are rejected with 400 on POST /api/sessions
+    for (const localTarget of ["./package.json", "/etc/passwd", "C:\\Windows\\win.ini", "~/secret"]) {
+      const res = await app.request("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: localTarget }),
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/disabled/i);
+    }
+
+    // 2. Freeform prompts still succeed, and adding a local-path root is rejected with 400
+    const createdRes = await app.request("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: "Explain HTTP/3 QUIC" }),
+    });
+    expect(createdRes.status).toBe(201);
+    const createdId = (await createdRes.json()).session.id as string;
+
+    const badRootRes = await app.request(`/api/sessions/${createdId}/roots`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: "./README.md" }),
+    });
+    expect(badRootRes.status).toBe(400);
+    expect((await badRootRes.json()).error).toMatch(/disabled/i);
+
+    // 3. Dynamic userscript origin via X-Forwarded-Proto + Host (Tailscale Serve / reverse proxy)
+    const proxiedScriptRes = await app.request("/showme-github.user.js", {
+      headers: {
+        "X-Forwarded-Proto": "https",
+        Host: "showme.my-tailnet.ts.net",
+      },
+    });
+    expect(proxiedScriptRes.status).toBe(200);
+    const proxiedText = await proxiedScriptRes.text();
+    expect(proxiedText).toContain('const DEFAULT_SERVER_URL = "https://showme.my-tailnet.ts.net";');
+    expect(proxiedText).toContain("// @connect      showme.my-tailnet.ts.net");
+
+    // 4. Explicit publicUrl option takes precedence over request headers
+    const overrideApp = createApp(manager, { publicUrl: "https://custom.tailnet.ts.net/ignored-path" });
+    const overrideRes = await overrideApp.request("/showme-github.user.js", {
+      headers: { Host: "127.0.0.1:4173" },
+    });
+    const overrideText = await overrideRes.text();
+    expect(overrideText).toContain('const DEFAULT_SERVER_URL = "https://custom.tailnet.ts.net";');
+    expect(overrideText).toContain("// @connect      custom.tailnet.ts.net");
+
+    await manager.disposeAll();
+  });
 });

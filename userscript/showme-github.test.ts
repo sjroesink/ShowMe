@@ -280,4 +280,36 @@ describe("GitHub PR ShowMe userscript", () => {
     expect(fail).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("always uses direct HTTPS /open in a new tab (never showme://) when configured for a remote self-hosted server", async () => {
+    document.body.innerHTML = `<div class="gh-header-actions"></div>`;
+    const openTab = vi.fn();
+    const navigateProtocol = vi.fn();
+
+    const controller = userscript.createShowMeController({
+      document,
+      window,
+      baseUrl: "https://showme.my-tailnet.ts.net",
+      getHref: () => "https://github.com/acme-dev/demo-app/pull/6443/files",
+      probeHealth: async () => false,
+      openTab,
+      navigateProtocol,
+    });
+
+    const btn = controller.ensureButton()!;
+    await controller.probeHealth(true);
+
+    expect(btn.getAttribute("href")).toBe(
+      "https://showme.my-tailnet.ts.net/open?url=https%3A%2F%2Fgithub.com%2Facme-dev%2Fdemo-app%2Fpull%2F6443",
+    );
+    expect(btn.getAttribute("target")).toBe("_blank");
+
+    btn.click();
+    expect(openTab).toHaveBeenCalledWith(
+      "https://showme.my-tailnet.ts.net/open?url=https%3A%2F%2Fgithub.com%2Facme-dev%2Fdemo-app%2Fpull%2F6443",
+    );
+    expect(navigateProtocol).not.toHaveBeenCalled();
+
+    controller.stop();
+  });
 });

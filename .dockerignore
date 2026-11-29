@@ -1,0 +1,14 @@
+.git
+node_modules
+coverage
+openspec
+dist
+shared/dist
+server/dist
+web/dist
+*.tsbuildinfo
+.env
+.env.*
+**/*.test.ts
+**/*.test.tsx
+vitest.config.ts

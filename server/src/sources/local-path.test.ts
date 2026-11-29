@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  LocalPathsDisabledError,
   loadFreeformPromptSource,
   loadLocalPathSource,
   resolveAndLoadSource,
@@ -70,5 +71,30 @@ describe("Local path and freeform prompt source loaders", () => {
 
     const viaResolver = await resolveAndLoadSource({ target: "Explain OAuth PKCE" });
     expect(viaResolver.metadata.kind).toBe("prompt");
+  });
+
+  it("rejects local filesystem paths when allowLocalPaths is false and isolates freeform prompts in the sandbox directory", async () => {
+    const dir = await makeTempFixture();
+
+    await expect(
+      resolveAndLoadSource({ target: dir, allowLocalPaths: false }),
+    ).rejects.toBeInstanceOf(LocalPathsDisabledError);
+
+    await expect(
+      resolveAndLoadSource({ target: "./README.md", cwd: dir, allowLocalPaths: false }),
+    ).rejects.toBeInstanceOf(LocalPathsDisabledError);
+
+    await expect(
+      resolveAndLoadSource({ target: "/etc/passwd", allowLocalPaths: false }),
+    ).rejects.toBeInstanceOf(LocalPathsDisabledError);
+
+    const promptRes = await resolveAndLoadSource({
+      target: "Explain Raft consensus",
+      cwd: dir,
+      allowLocalPaths: false,
+    });
+    expect(promptRes.metadata.kind).toBe("prompt");
+    expect(promptRes.workingDirectory).toContain("showme-web-sandbox");
+    expect(promptRes.workingDirectory).not.toBe(dir);
   });
 });

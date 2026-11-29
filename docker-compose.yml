@@ -1,0 +1,24 @@
+# Self-hosted ShowMe (designed for private access over Tailscale or an authenticating reverse proxy)
+# Do NOT expose port 4173 directly to the public internet without authentication in front of it.
+services:
+  showme:
+    build: .
+    container_name: showme
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    environment:
+      SHOWME_HOST: "0.0.0.0"
+      SHOWME_PORT: "4173"
+      SHOWME_AGENT: "codex"
+      SHOWME_DISABLE_LOCAL_PATHS: "1"
+      SHOWME_DATA_DIR: "/data"
+      CODEX_HOME: "/data/codex"
+      GH_CONFIG_DIR: "/data/gh"
+      # Optional: override the origin injected into /showme-github.user.js
+      # SHOWME_PUBLIC_URL: "https://showme.your-tailnet.ts.net"
+      # Optional: pin a specific Codex model
+      # SHOWME_MODEL: "gpt-5.3-codex"
+    volumes:
+      # On Unraid, replace ./data with /mnt/user/appdata/showme
+      - ./data:/data

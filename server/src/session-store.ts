@@ -16,6 +16,8 @@ import type {
 } from "@showme/shared";
 import { ChatStreamRouter, type AgentDriver } from "./agents/index.js";
 import {
+  LocalPathsDisabledError,
+  isLocalPathTarget,
   parseGitHubPrUrl,
   parsePublicWebUrl,
   resolveAndLoadSource,
@@ -93,6 +95,7 @@ export interface SessionInitOptions {
   initialSource: SourceMetadata;
   sourceLoader: () => Promise<LoadedSourceContext>;
   cwd?: string;
+  allowLocalPaths?: boolean;
   rootSourceResolver?: RootSourceResolver;
   onPersist?: (state: SessionState) => Promise<void> | void;
 }
@@ -101,6 +104,7 @@ export interface PersistedSessionHydrateOptions {
   driver?: AgentDriver;
   driverFactory?: LazyDriverFactory;
   cwd?: string;
+  allowLocalPaths?: boolean;
   rootSourceResolver?: RootSourceResolver;
   onPersist?: (state: SessionState) => Promise<void> | void;
 }
@@ -111,6 +115,7 @@ export class ShowMeSession {
   private readonly driverFactory?: LazyDriverFactory;
   private readonly sourceLoader?: () => Promise<LoadedSourceContext>;
   private readonly cwd: string;
+  private readonly allowLocalPaths: boolean;
   private readonly rootSourceResolver: RootSourceResolver;
   private readonly onPersist?: (state: SessionState) => Promise<void> | void;
   private readonly subscribers = new Set<Subscriber>();
@@ -130,6 +135,7 @@ export class ShowMeSession {
     this.driverFactory = options.driverFactory;
     this.sourceLoader = options.sourceLoader;
     this.cwd = options.cwd ?? process.cwd();
+    this.allowLocalPaths = options.allowLocalPaths ?? true;
     this.onPersist = options.onPersist;
     this.rootSourceResolver =
       options.rootSourceResolver ??
@@ -138,6 +144,7 @@ export class ShowMeSession {
           target: req.target,
           prompt: req.prompt,
           cwd: this.cwd,
+          allowLocalPaths: this.allowLocalPaths,
           onStage2Change,
         }));
 
@@ -194,6 +201,7 @@ export class ShowMeSession {
       initialSource: clone.source,
       sourceLoader: dummyLoader,
       cwd: options.cwd,
+      allowLocalPaths: options.allowLocalPaths,
       rootSourceResolver: options.rootSourceResolver,
       onPersist: options.onPersist,
     });
@@ -261,6 +269,9 @@ export class ShowMeSession {
   }
 
   async addRoot(req: AddRootRequest): Promise<{ node: ExplorationNode }> {
+    if (!this.allowLocalPaths && (await isLocalPathTarget(req.target, this.cwd))) {
+      throw new LocalPathsDisabledError();
+    }
     const now = new Date().toISOString();
     const placeholder = buildSourcePlaceholder(req.target, req.prompt, this.cwd);
     const rootIds = this.state.rootNodeIds ?? [this.state.rootNodeId];
@@ -979,6 +990,7 @@ export interface SessionManagerOptions {
   repository?: SessionRepository;
   driverFactory?: LazyDriverFactory;
   cwd?: string;
+  allowLocalPaths?: boolean;
   rootSourceResolver?: RootSourceResolver;
 }
 
@@ -988,12 +1000,14 @@ export class SessionManager {
   readonly repository?: SessionRepository;
   private readonly driverFactory?: LazyDriverFactory;
   private readonly cwd: string;
+  private readonly allowLocalPaths: boolean;
   private readonly rootSourceResolver?: RootSourceResolver;
 
   constructor(options: SessionManagerOptions = {}) {
     this.repository = options.repository;
     this.driverFactory = options.driverFactory;
     this.cwd = options.cwd ?? process.cwd();
+    this.allowLocalPaths = options.allowLocalPaths ?? true;
     this.rootSourceResolver = options.rootSourceResolver;
   }
 
@@ -1074,6 +1088,7 @@ export class SessionManager {
     const hydrated = ShowMeSession.fromPersisted(matched, {
       driverFactory: this.driverFactory,
       cwd: this.cwd,
+      allowLocalPaths: this.allowLocalPaths,
       rootSourceResolver: this.rootSourceResolver,
       onPersist: (state) => this.repository!.save(state),
     });
@@ -1109,6 +1124,7 @@ export class SessionManager {
     const hydrated = ShowMeSession.fromPersisted(matched, {
       driverFactory: this.driverFactory,
       cwd: this.cwd,
+      allowLocalPaths: this.allowLocalPaths,
       rootSourceResolver: this.rootSourceResolver,
       onPersist: (state) => this.repository!.save(state),
     });
@@ -1127,6 +1143,7 @@ export class SessionManager {
     const hydrated = ShowMeSession.fromPersisted(saved, {
       driverFactory: this.driverFactory,
       cwd: this.cwd,
+      allowLocalPaths: this.allowLocalPaths,
       rootSourceResolver: this.rootSourceResolver,
       onPersist: (state) => this.repository!.save(state),
     });
@@ -1135,6 +1152,9 @@ export class SessionManager {
   }
 
   async createSession(req: CreateSessionRequest): Promise<ShowMeSession> {
+    if (!this.allowLocalPaths && (await isLocalPathTarget(req.target, this.cwd))) {
+      throw new LocalPathsDisabledError();
+    }
     if (req.name && this.repository) {
       await this.repository.assertNameAvailable(req.name);
     }
@@ -1151,6 +1171,7 @@ export class SessionManager {
       initialTitle: placeholder.title,
       initialSource: placeholder.source,
       cwd: this.cwd,
+      allowLocalPaths: this.allowLocalPaths,
       rootSourceResolver: this.rootSourceResolver,
       onPersist: this.repository ? (state) => this.repository!.save(state) : undefined,
       sourceLoader: () => {
@@ -1161,6 +1182,7 @@ export class SessionManager {
               target: r.target,
               prompt: r.prompt,
               cwd: this.cwd,
+              allowLocalPaths: this.allowLocalPaths,
               onStage2Change: onStage2,
             }));
         return resolver(

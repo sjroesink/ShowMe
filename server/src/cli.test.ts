@@ -95,12 +95,48 @@ describe("show-me CLI", () => {
 
     const help = formatCliHelp();
     expect(help).toContain("--serve");
+    expect(help).toContain("--host");
+    expect(help).toContain("--no-local-paths");
     expect(help).toContain("--install-protocol");
     expect(help).toContain("--uninstall-protocol");
     expect(help).toContain(String(DEFAULT_SHOWME_PORT));
 
     expect(() => parseCliArgs(["test", "--agent", "invalid"])).toThrow(/Invalid --agent/);
     expect(() => parseCliArgs(["--handle-url"])).toThrow(/Missing value for --handle-url/);
+    expect(() => parseCliArgs(["--host"])).toThrow(/Missing value for --host/);
+  });
+
+  it("reads SHOWME_* environment defaults and lets explicit CLI flags override them", () => {
+    const fromEnv = parseCliArgs(["--serve"], {
+      SHOWME_HOST: "0.0.0.0",
+      SHOWME_PORT: "4500",
+      SHOWME_AGENT: "codex",
+      SHOWME_MODEL: "gpt-5.3-codex",
+      SHOWME_DISABLE_LOCAL_PATHS: "1",
+    });
+    expect(fromEnv.host).toBe("0.0.0.0");
+    expect(fromEnv.port).toBe(4500);
+    expect(fromEnv.portExplicit).toBe(true);
+    expect(fromEnv.agent).toBe("codex");
+    expect(fromEnv.model).toBe("gpt-5.3-codex");
+    expect(fromEnv.allowLocalPaths).toBe(false);
+
+    const overridden = parseCliArgs(
+      ["--serve", "--host", "127.0.0.1", "--port", "4600", "--agent", "claude"],
+      {
+        SHOWME_HOST: "0.0.0.0",
+        SHOWME_PORT: "4500",
+        SHOWME_AGENT: "codex",
+      },
+    );
+    expect(overridden.host).toBe("127.0.0.1");
+    expect(overridden.port).toBe(4600);
+    expect(overridden.agent).toBe("claude");
+    expect(overridden.allowLocalPaths).toBe(true);
+
+    expect(parseCliArgs(["--no-local-paths"]).allowLocalPaths).toBe(false);
+    expect(() => parseCliArgs([], { SHOWME_AGENT: "invalid" })).toThrow(/Invalid SHOWME_AGENT/);
+    expect(() => parseCliArgs([], { SHOWME_PORT: "99999" })).toThrow(/Invalid SHOWME_PORT/);
   });
 
   it("supports --serve background mode and falls back to an ephemeral port if the default port is busy", async () => {
