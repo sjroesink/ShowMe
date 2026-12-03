@@ -17,9 +17,9 @@ export function HeaderBreadcrumbs() {
   const activeSource = activeRoot?.source ?? session?.source;
 
   return (
-    <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] sm:gap-4 lg:pl-5 lg:pr-3">
+    <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:gap-4 lg:pl-5 lg:pr-4">
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-        <div className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-fg-strong">
+        <div className="font-heading flex shrink-0 items-center gap-2 text-[15px] font-bold tracking-tight text-fg-strong">
           <Sparkles className="h-4 w-4" />
           <span className="hidden sm:inline">ShowMe</span>
         </div>

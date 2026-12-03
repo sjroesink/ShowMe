@@ -20,7 +20,7 @@ export function InlineRichText({ text }: { text?: string | null }) {
       parts.push(
         <code
           key={key++}
-          className="rounded border border-line-soft bg-chip px-1.5 py-0.5 font-mono text-[0.85em] text-fg-strong"
+          className="rounded border border-line bg-chip px-1.5 py-0.5 font-mono text-[0.82em] text-fg-strong"
         >
           {token.slice(1, -1)}
         </code>,

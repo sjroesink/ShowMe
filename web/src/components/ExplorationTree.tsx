@@ -49,7 +49,7 @@ function TreeNodeItem({
         onClick={() => selectNode(node.id)}
         aria-current={isActive ? "page" : undefined}
         style={{ paddingLeft: `${8 + depth * 18}px` }}
-        className={`flex min-h-10 w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-left text-[13px] transition-colors cursor-pointer ${
+        className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg py-2 pr-3 text-left text-[14px] transition-colors cursor-pointer ${
           isActive
             ? "bg-selected font-semibold text-fg-strong"
             : "text-fg hover:bg-chip hover:text-fg-strong"
@@ -110,12 +110,14 @@ export function ExplorationTree() {
       aria-label="Exploration Tree"
       className={`${
         mobilePane === "tree" ? "flex w-full" : "hidden"
-      } h-full shrink-0 flex-col border-r border-line bg-panel lg:flex lg:w-64`}
+      } h-full shrink-0 flex-col border-r border-line bg-panel lg:flex lg:w-60 xl:w-64`}
     >
-      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+      <div className="flex items-center justify-between gap-2 px-4 pb-2.5 pt-4">
         <div className="flex items-center gap-2">
           <FolderTree className="h-4 w-4 text-fg-muted" />
-          <span className="text-[13px] font-semibold text-fg-strong">Exploration tree</span>
+          <span className="font-heading text-[13px] font-semibold text-fg-strong">
+            Exploration tree
+          </span>
         </div>
         {session && (
           <button

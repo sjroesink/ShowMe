@@ -83,7 +83,7 @@ const RiskBadgeComponent = defineComponent({
   props: RiskBadgePropsSchema,
   component: ({ props }) => (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+      className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] font-medium leading-none ${
         RISK_STYLES[props.level] ?? RISK_STYLES.low
       }`}
     >
@@ -97,7 +97,7 @@ const TextComponent = defineComponent({
   description: "Displays a concise paragraph of explanatory prose.",
   props: TextPropsSchema,
   component: ({ props }) => (
-    <p className="whitespace-pre-line text-sm leading-relaxed text-fg">
+    <p className="whitespace-pre-line leading-[1.74] text-fg">
       <InlineRichText text={props.content} />
     </p>
   ),
@@ -108,10 +108,10 @@ const MetricComponent = defineComponent({
   description: "Displays a single KPI or summary statistic.",
   props: MetricPropsSchema,
   component: ({ props }) => (
-    <div className="rounded-xl border border-line bg-card px-4 py-3">
-      <div className="text-xs font-medium text-fg-muted">{props.label}</div>
+    <div className="rounded-xl border border-line bg-card px-5 py-4">
+      <div className="text-[0.76em] font-medium leading-snug text-fg-muted">{props.label}</div>
       <div
-        className={`mt-1 text-lg font-semibold ${
+        className={`font-heading mt-1.5 text-xl font-bold leading-tight sm:text-2xl ${
           METRIC_TONE[props.tone ?? "neutral"] ?? METRIC_TONE.neutral
         }`}
       >
@@ -132,7 +132,7 @@ const MetricRowComponent = defineComponent({
       excerpt="Summary statistics"
       statementId={statementId}
     >
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
         {(props.items ?? []).map((item, idx) => (
           <div key={idx}>{renderNode(item)}</div>
         ))}
@@ -146,11 +146,11 @@ const KeyValueItemComponent = defineComponent({
   description: "Displays a single key/value entry inside KeyValueList.",
   props: KeyValueItemPropsSchema,
   component: ({ props }) => (
-    <div className="flex flex-col gap-1 border-b border-line-soft py-2 last:border-b-0 sm:flex-row sm:items-baseline sm:gap-4">
-      <span className="shrink-0 text-xs font-medium text-fg-muted sm:w-40">
+    <div className="flex flex-col gap-1 border-b border-line-soft py-3 last:border-b-0 sm:flex-row sm:items-baseline sm:gap-5">
+      <span className="shrink-0 text-[0.82em] font-semibold text-fg-muted sm:w-44">
         {props.key}
       </span>
-      <span className="break-words text-sm leading-relaxed text-fg">
+      <span className="break-words text-[0.94em] leading-[1.68] text-fg">
         <InlineRichText text={props.value} />
       </span>
     </div>
@@ -168,9 +168,9 @@ const KeyValueListComponent = defineComponent({
       excerpt={props.title ?? "Key-value details"}
       statementId={statementId}
     >
-      <div className="rounded-xl border border-line bg-card p-4 pr-12">
+      <div className="rounded-xl border border-line bg-card p-6 pr-12 sm:p-7 sm:pr-14">
         {props.title && (
-          <h4 className="mb-2 text-sm font-semibold text-fg-strong">
+          <h4 className="font-heading mb-3 text-[length:var(--reading-h4)] font-semibold leading-[1.3] text-fg-strong">
             {props.title}
           </h4>
         )}
@@ -195,13 +195,15 @@ const BulletListComponent = defineComponent({
       excerpt={(props.items ?? []).slice(0, 3).join("; ")}
       statementId={statementId}
     >
-      <div className="rounded-xl border border-line bg-card p-4 pr-12">
+      <div className="space-y-3 py-1 pr-11">
         {props.title && (
-          <h4 className="mb-2 text-sm font-semibold text-fg-strong">{props.title}</h4>
+          <h4 className="font-heading text-[length:var(--reading-h4)] font-semibold leading-[1.3] text-fg-strong">
+            {props.title}
+          </h4>
         )}
-        <ul className="list-disc space-y-1.5 pl-5 text-sm text-fg marker:text-fg-faint">
+        <ul className="list-disc space-y-2.5 pl-6 text-fg marker:text-fg-faint">
           {(props.items ?? []).map((item, idx) => (
-            <li key={idx} className="leading-relaxed">
+            <li key={idx} className="leading-[1.72]">
               <InlineRichText text={item} />
             </li>
           ))}
@@ -225,14 +227,14 @@ const CalloutComponent = defineComponent({
         excerpt={props.body}
         statementId={statementId}
       >
-        <div className={`rounded-xl border p-4 pr-12 ${style.wrap}`}>
-          <div className="flex items-start gap-3">
-            <Icon className={`mt-1 h-4 w-4 shrink-0 ${style.iconClass}`} />
-            <div className="space-y-1">
-              <div className="text-sm font-semibold">
+        <div className={`rounded-xl border border-l-4 p-5 pr-12 sm:p-6 sm:pr-14 ${style.wrap}`}>
+          <div className="flex items-start gap-3.5">
+            <Icon className={`mt-1 h-5 w-5 shrink-0 ${style.iconClass}`} />
+            <div className="space-y-1.5">
+              <div className="font-heading text-[0.96em] font-semibold leading-[1.35]">
                 <InlineRichText text={props.title} />
               </div>
-              <p className="text-sm opacity-90 leading-relaxed">
+              <p className="text-[0.92em] leading-[1.7] opacity-90">
                 <InlineRichText text={props.body} />
               </p>
             </div>
@@ -339,18 +341,20 @@ const ExploreButtonComponent = defineComponent({
       <button
         type="button"
         onClick={handleClick}
-        className="group/btn flex w-full items-start justify-between gap-3 rounded-xl border border-line bg-card p-4 text-left transition-colors hover:border-line-strong hover:bg-chip cursor-pointer"
+        className="group/btn flex w-full items-start justify-between gap-4 rounded-xl border border-line bg-card p-5 text-left transition-colors hover:border-line-strong hover:bg-chip cursor-pointer"
       >
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-fg-strong">{props.title}</span>
+            <span className="font-heading text-[0.94em] font-semibold leading-snug text-fg-strong">
+              {props.title}
+            </span>
             {existingChild && (
-              <span className="rounded-full border border-line px-2 text-[11px] font-medium text-fg-muted">
+              <span className="rounded-full border border-line px-2 py-0.5 text-[11px] font-medium leading-none text-fg-muted">
                 Loaded
               </span>
             )}
           </div>
-          <p className="text-[13px] leading-relaxed text-fg-muted">
+          <p className="text-[0.84em] leading-[1.6] text-fg-muted">
             <InlineRichText text={props.description} />
           </p>
         </div>
@@ -365,12 +369,12 @@ const ExploreGroupComponent = defineComponent({
   description: "Groups ExploreButton drill-down triggers.",
   props: ExploreGroupPropsSchema,
   component: ({ props, renderNode }) => (
-    <div className="space-y-3 rounded-2xl border border-line bg-panel p-5">
-      <div className="flex items-center gap-2 text-sm font-semibold text-fg-strong">
+    <div className="space-y-4 rounded-2xl border border-line bg-panel p-6 sm:p-7">
+      <div className="font-heading flex items-center gap-2.5 text-[length:var(--reading-h4)] font-semibold text-fg-strong">
         <Compass className="h-4 w-4" />
         <span>{props.title}</span>
       </div>
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {(props.items ?? []).map((item, idx) => (
           <div key={idx}>{renderNode(item)}</div>
         ))}
@@ -390,16 +394,18 @@ const CardComponent = defineComponent({
       excerpt={props.subtitle ?? props.title}
       statementId={statementId}
     >
-      <div className="space-y-4 rounded-2xl border border-line bg-card p-5">
-        <div className="pr-12">
-          <h3 className="text-base font-semibold text-fg-strong">{props.title}</h3>
+      <div className="space-y-5 rounded-2xl border border-line bg-card p-6 sm:p-8">
+        <div className="space-y-1.5 pr-12">
+          <h3 className="font-heading text-[length:var(--reading-h3)] font-semibold leading-[1.25] text-fg-strong">
+            {props.title}
+          </h3>
           {props.subtitle && (
-            <p className="mt-0.5 text-[13px] text-fg-muted">
+            <p className="text-[0.88em] leading-[1.6] text-fg-muted">
               <InlineRichText text={props.subtitle} />
             </p>
           )}
         </div>
-        <div className="space-y-3">
+        <div className="space-y-5">
           {(props.children ?? []).map((child, idx) => (
             <div key={idx}>{renderNode(child)}</div>
           ))}
@@ -420,16 +426,18 @@ const SectionComponent = defineComponent({
       excerpt={props.summary ?? props.title}
       statementId={statementId}
     >
-      <section className="space-y-4 rounded-2xl border border-line bg-panel p-6">
-        <div className="pr-12">
-          <h2 className="text-xl font-semibold tracking-tight text-fg-strong">{props.title}</h2>
+      <section className="space-y-6">
+        <div className="space-y-2 pr-12">
+          <h2 className="font-heading text-[length:var(--reading-h2)] font-bold leading-[1.18] tracking-tight text-fg-strong">
+            {props.title}
+          </h2>
           {props.summary && (
-            <p className="mt-1 text-sm text-fg-muted">
+            <p className="text-[0.94em] leading-[1.68] text-fg-muted">
               <InlineRichText text={props.summary} />
             </p>
           )}
         </div>
-        <div className="space-y-3">
+        <div className="space-y-6 sm:space-y-7">
           {(props.children ?? []).map((child, idx) => (
             <div key={idx}>{renderNode(child)}</div>
           ))}
@@ -444,30 +452,30 @@ const PageComponent = defineComponent({
   description: "Root container for every ShowMe explanation view.",
   props: PagePropsSchema,
   component: ({ props, renderNode }) => (
-    <div className="space-y-5">
-      <div className="space-y-2 border-b border-line pb-5">
-        <h1 className="text-2xl font-semibold tracking-tight text-fg-strong">
+    <article className="space-y-10 sm:space-y-12">
+      <header className="space-y-4 border-b border-line pb-8 sm:pb-10">
+        <h1 className="font-heading text-[length:var(--reading-h1)] font-bold leading-[1.15] tracking-tight text-fg-strong">
           {props.title}
         </h1>
         {props.subtitle && (
-          <p className="text-sm leading-relaxed text-fg-muted">
+          <p className="text-[1.06em] leading-[1.68] text-fg-muted">
             <InlineRichText text={props.subtitle} />
           </p>
         )}
         {props.badges && props.badges.length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap gap-2.5 pt-2">
             {props.badges.map((badge, idx) => (
               <span key={idx}>{renderNode(badge)}</span>
             ))}
           </div>
         )}
-      </div>
-      <div className="space-y-4">
+      </header>
+      <div className="showme-sections space-y-11 sm:space-y-14">
         {(props.sections ?? []).map((section, idx) => (
           <div key={idx}>{renderNode(section)}</div>
         ))}
       </div>
-    </div>
+    </article>
   ),
 });
 

@@ -37,8 +37,8 @@ function mermaidConfig(mode: ThemeMode) {
     securityLevel: "strict" as const,
     themeVariables: {
       darkMode: mode === "dark",
-      fontFamily: '"Noto Sans Variable", "Noto Sans", system-ui, sans-serif',
-      fontSize: "14px",
+      fontFamily: '"Karla Variable", "Karla", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif',
+      fontSize: "15px",
       background: p.background,
       primaryColor: p.surface,
       primaryTextColor: p.text,
@@ -123,11 +123,11 @@ export function MermaidDiagramView({
 
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-card">
-      <div className="flex items-center gap-2 border-b border-line-soft px-4 py-3 pr-12">
+      <div className="flex items-center gap-2.5 border-b border-line-soft px-5 py-3.5 pr-12">
         <GitBranch className="h-4 w-4 shrink-0 text-fg-muted" />
-        <span className="text-[15px] font-semibold text-fg-strong">{title}</span>
+        <span className="font-heading text-[15px] font-semibold text-fg-strong">{title}</span>
       </div>
-      <div className="p-5">
+      <div className="p-6 sm:p-7">
         {svg ? (
           <div
             data-testid="mermaid-svg"
@@ -135,21 +135,21 @@ export function MermaidDiagramView({
             dangerouslySetInnerHTML={{ __html: svg }}
           />
         ) : (
-          <div data-testid="mermaid-fallback" className="space-y-2">
-            <div className="text-[13px] text-fg-muted">
+          <div data-testid="mermaid-fallback" className="space-y-3">
+            <div className="text-sm text-fg-muted">
               {isStreaming
                 ? "Streaming diagram..."
                 : renderFailed
                   ? "Showing Mermaid source (diagram syntax could not be rendered):"
                   : "Rendering diagram..."}
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-code p-3 font-mono text-[13px] leading-6 text-[color:var(--code-plain)]">
+            <pre className="overflow-x-auto rounded-lg bg-code p-4 font-mono text-[14px] leading-7 text-[color:var(--code-plain)]">
               <code>{mermaidSource}</code>
             </pre>
           </div>
         )}
         {caption && (
-          <p className="mt-3 text-[13px] text-fg-muted">
+          <p className="mt-4 text-[0.86em] leading-[1.65] text-fg-muted">
             <InlineRichText text={caption} />
           </p>
         )}

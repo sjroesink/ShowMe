@@ -193,16 +193,16 @@ function CodeHeader({
   language?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-soft px-4 py-3 pr-12">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-soft px-5 py-3.5 pr-12">
       <FileCode2 className="h-4 w-4 shrink-0 text-fg-muted" />
-      <span className="min-w-0 text-[15px] font-semibold text-fg-strong">{title}</span>
+      <span className="font-heading min-w-0 text-[15px] font-semibold text-fg-strong">{title}</span>
       {filePath && (
-        <span className="min-w-0 max-w-full flex-1 basis-48 truncate rounded-md bg-chip px-2 py-0.5 font-mono text-xs text-fg-muted">
+        <span className="min-w-0 max-w-full flex-1 basis-48 truncate rounded-md bg-chip px-2.5 py-0.5 font-mono text-xs text-fg-muted">
           {filePath}
         </span>
       )}
       {language && (
-        <span className="shrink-0 rounded border border-line px-1.5 font-mono text-[11px] font-semibold uppercase text-fg-muted">
+        <span className="shrink-0 rounded border border-line px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-fg-muted">
           {language}
         </span>
       )}
@@ -235,7 +235,7 @@ export function CodeSnippetView({
         filePath={filePath ? `${filePath}${startLine ? `:${startLine}` : ""}` : undefined}
         language={language}
       />
-      <pre className="overflow-x-auto bg-code px-5 py-4 font-mono text-[13px] leading-6 text-[color:var(--code-plain)]">
+      <pre className="overflow-x-auto bg-code px-6 py-5 font-mono text-[14px] leading-7 text-[color:var(--code-plain)]">
         <code>
           {tokenLines
             ? tokenLines.map((line, i) => (
@@ -306,7 +306,7 @@ export function CodeDiffView({
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-card">
       <CodeHeader title={title} filePath={filePath} language={language} />
-      <div className="overflow-x-auto bg-code py-3 font-mono text-[13px] leading-6 text-[color:var(--code-plain)]">
+      <div className="overflow-x-auto bg-code py-4 font-mono text-[14px] leading-7 text-[color:var(--code-plain)]">
         {rows.map((row, i) => {
           const style = ROW_STYLES[row.kind];
           const isCode = row.kind === "add" || row.kind === "del" || row.kind === "ctx";

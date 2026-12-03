@@ -66,16 +66,18 @@ export function ChatSidebar() {
       aria-label="Chat and Comments"
       className={`${
         mobilePane === "chat" ? "flex w-full" : "hidden"
-      } h-full shrink-0 flex-col border-l border-line bg-panel lg:flex lg:w-96`}
+      } h-full shrink-0 flex-col border-l border-line bg-panel lg:flex lg:w-[22rem] xl:w-[24rem]`}
     >
-      <div className="flex items-center gap-2 px-5 pb-2 pt-4">
+      <div className="flex items-center gap-2 px-5 pb-2.5 pt-4">
         <MessageSquare className="h-4 w-4 text-fg-muted" />
-        <span className="text-[13px] font-semibold text-fg-strong">Chat &amp; comments</span>
+        <span className="font-heading text-[13px] font-semibold text-fg-strong">
+          Chat &amp; comments
+        </span>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-2">
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-2.5">
         {messages.length === 0 && (
-          <div className="rounded-xl border border-dashed border-line-strong p-4 text-[13px] text-fg-muted">
+          <div className="rounded-xl border border-dashed border-line-strong p-5 text-[14px] leading-relaxed text-fg-muted">
             Ask a question below, or click <strong className="text-fg-strong">Comment</strong> on
             any rendered block in the middle pane to attach a clickable reference here.
           </div>
@@ -84,7 +86,7 @@ export function ChatSidebar() {
         {messages.map((msg) => (
           <div
             key={msg.id}
-            className={`space-y-2 rounded-xl border px-3.5 py-3 text-sm ${
+            className={`space-y-2.5 rounded-xl border px-4 py-3.5 text-[15px] leading-[1.68] ${
               msg.role === "user"
                 ? "border-line bg-mine text-fg"
                 : "border-line-soft bg-card text-fg"

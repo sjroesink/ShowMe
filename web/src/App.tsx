@@ -69,15 +69,15 @@ function ConfirmWebUrlCard({
     <form
       data-testid="confirm-web-url-card"
       onSubmit={(e) => void handleConfirm(e)}
-      className="mx-auto max-w-xl space-y-4 rounded-2xl border border-line bg-card p-6"
+      className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-line bg-card p-7 sm:p-8"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-chip text-fg-strong">
+      <div className="flex items-start gap-3.5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-chip text-fg-strong">
           <Globe className="h-4 w-4" />
         </div>
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-lg font-semibold text-fg-strong">Open web page in ShowMe?</h1>
-          <p className="text-[13px] text-fg-muted">
+        <div className="min-w-0 space-y-1.5">
+          <h1 className="font-heading text-xl font-bold text-fg-strong">Open web page in ShowMe?</h1>
+          <p className="text-[15px] leading-relaxed text-fg-muted">
             Confirm before ShowMe fetches <strong className="text-fg">{pending.hostname}</strong>{" "}
             and starts an interactive explanation session.
           </p>
@@ -260,9 +260,9 @@ export function App({ autoConnect = true }: AppProps) {
         <main
           className={`${
             mobilePane === "view" ? "block" : "hidden lg:block"
-          } min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8`}
+          } min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-8 sm:px-10 sm:py-12 lg:px-14 lg:py-14 xl:px-20 xl:py-16`}
         >
-          <div className="mx-auto max-w-4xl space-y-5 lg:space-y-6">
+          <div className="mx-auto max-w-[54rem] space-y-8 pb-16 lg:space-y-10 lg:pb-24">
             {trail.length > 1 && (
               <nav
                 aria-label="Mobile breadcrumb"
@@ -328,13 +328,13 @@ export function App({ autoConnect = true }: AppProps) {
             {emptyServerState && !session && !pendingConfirm && (
               <div
                 data-testid="empty-sessions-card"
-                className="mx-auto max-w-xl space-y-4 rounded-2xl border border-line bg-card p-6"
+                className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-line bg-card p-7 sm:p-8"
               >
-                <div className="space-y-1">
-                  <h1 className="text-lg font-semibold text-fg-strong">
+                <div className="space-y-2">
+                  <h1 className="font-heading text-xl font-bold text-fg-strong">
                     Start a new ShowMe session
                   </h1>
-                  <p className="text-[13px] text-fg-muted">
+                  <p className="text-[15px] leading-relaxed text-fg-muted">
                     Paste a GitHub PR URL, any public https:// web page, a local file or folder
                     path, or any technical question to explore it interactively with OpenUI.
                   </p>
@@ -344,7 +344,7 @@ export function App({ autoConnect = true }: AppProps) {
             )}
 
             {!activeNode && !connectionError && !emptyServerState && !pendingConfirm && (
-              <div className="flex items-center gap-3 rounded-2xl border border-line bg-card p-6 text-sm text-fg-muted">
+              <div className="flex items-center gap-3 rounded-2xl border border-line bg-card p-7 text-base text-fg-muted">
                 <Loader2 className="h-4 w-4 animate-spin text-fg-muted" />
                 <span>
                   {connectionStatus === "connecting"
@@ -357,22 +357,22 @@ export function App({ autoConnect = true }: AppProps) {
             {activeNode && (
               <>
                 {activeNode.status === "error" && activeNode.error && (
-                  <div className="flex items-start justify-between gap-3 rounded-xl border border-bad/30 bg-bad-bg p-4 text-sm text-fg">
+                  <div className="flex items-start justify-between gap-3 rounded-xl border border-bad/30 bg-bad-bg p-5 text-[15px] text-fg">
                     <div className="flex items-start gap-3">
                       <AlertCircle className="mt-1 h-4 w-4 shrink-0 text-bad" />
                       <div>
-                        <div className="font-semibold">
+                        <div className="font-heading font-semibold">
                           {activeNode.sourceError && activeNode.sourceError === activeNode.error
                             ? "Source loading error"
                             : "Generation error"}
                         </div>
-                        <div className="mt-1 text-xs opacity-90">{activeNode.error}</div>
+                        <div className="mt-1 text-sm opacity-90">{activeNode.error}</div>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void retryNode(activeNode.id)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-bad/40 bg-card px-3 py-1.5 text-xs font-medium text-fg-strong transition-colors hover:bg-chip cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-bad/40 bg-card px-3.5 py-2 text-xs font-medium text-fg-strong transition-colors hover:bg-chip cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>Retry</span>
@@ -384,13 +384,13 @@ export function App({ autoConnect = true }: AppProps) {
                   (activeNode.status === "pending" || activeNode.status === "streaming") && (
                     <div
                       data-testid="initial-loading-card"
-                      className="space-y-3 rounded-2xl border border-line bg-card p-6"
+                      className="space-y-3 rounded-2xl border border-line bg-card p-7 sm:p-8"
                     >
-                      <div className="flex items-center gap-2.5 text-base font-semibold text-fg-strong">
+                      <div className="font-heading flex items-center gap-2.5 text-lg font-bold text-fg-strong">
                         <Loader2 className="h-4 w-4 animate-spin text-fg-muted" />
                         <span>{activeNode.title}</span>
                       </div>
-                      <p className="text-[13px] text-fg-muted">
+                      <p className="text-[15px] leading-relaxed text-fg-muted">
                         {activeSource?.kind === "github-pr" && activeSource.changedFiles !== undefined
                           ? `Loaded PR metadata (${activeSource.changedFiles} changed files). Streaming OpenUI explanation...`
                           : "Streaming OpenUI explanation..."}
@@ -399,9 +399,9 @@ export function App({ autoConnect = true }: AppProps) {
                   )}
 
                 {activeNode.openUiSource.trim() && (
-                  <div data-testid="openui-stage" className="space-y-4">
+                  <div data-testid="openui-stage" className="showme-article space-y-6">
                     {activeNode.status === "streaming" && (
-                      <div className="inline-flex items-center gap-2 rounded-full border border-line bg-chip px-3 py-1 text-xs text-fg-muted">
+                      <div className="inline-flex items-center gap-2 rounded-full border border-line bg-chip px-3.5 py-1 text-xs text-fg-muted">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         <span>Streaming live OpenUI...</span>
                       </div>
