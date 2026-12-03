@@ -87,7 +87,7 @@ const RiskBadgeComponent = defineComponent({
         RISK_STYLES[props.level] ?? RISK_STYLES.low
       }`}
     >
-      {props.label}
+      <InlineRichText text={props.label} />
     </span>
   ),
 });
@@ -109,13 +109,15 @@ const MetricComponent = defineComponent({
   props: MetricPropsSchema,
   component: ({ props }) => (
     <div className="rounded-xl border border-line bg-card px-5 py-4">
-      <div className="text-[0.76em] font-medium leading-snug text-fg-muted">{props.label}</div>
+      <div className="text-[0.76em] font-medium leading-snug text-fg-muted">
+        <InlineRichText text={props.label} />
+      </div>
       <div
         className={`font-heading mt-1.5 text-xl font-bold leading-tight sm:text-2xl ${
           METRIC_TONE[props.tone ?? "neutral"] ?? METRIC_TONE.neutral
         }`}
       >
-        {props.value}
+        <InlineRichText text={props.value} />
       </div>
     </div>
   ),
@@ -146,11 +148,11 @@ const KeyValueItemComponent = defineComponent({
   description: "Displays a single key/value entry inside KeyValueList.",
   props: KeyValueItemPropsSchema,
   component: ({ props }) => (
-    <div className="flex flex-col gap-1 border-b border-line-soft py-3 last:border-b-0 sm:flex-row sm:items-baseline sm:gap-5">
-      <span className="shrink-0 text-[0.82em] font-semibold text-fg-muted sm:w-44">
-        {props.key}
+    <div className="flex flex-col gap-1.5 border-b border-line-soft py-3.5 last:border-b-0 sm:flex-row sm:items-baseline sm:gap-6">
+      <span className="shrink-0 break-words text-[0.84em] font-semibold leading-[1.6] text-fg-muted sm:w-52">
+        <InlineRichText text={props.key} />
       </span>
-      <span className="break-words text-[0.94em] leading-[1.68] text-fg">
+      <span className="min-w-0 flex-1 break-words text-[0.94em] leading-[1.68] text-fg">
         <InlineRichText text={props.value} />
       </span>
     </div>
@@ -171,7 +173,7 @@ const KeyValueListComponent = defineComponent({
       <div className="rounded-xl border border-line bg-card p-6 pr-12 sm:p-7 sm:pr-14">
         {props.title && (
           <h4 className="font-heading mb-3 text-[length:var(--reading-h4)] font-semibold leading-[1.3] text-fg-strong">
-            {props.title}
+            <InlineRichText text={props.title} />
           </h4>
         )}
         <div>
@@ -198,7 +200,7 @@ const BulletListComponent = defineComponent({
       <div className="space-y-3 py-1 pr-11">
         {props.title && (
           <h4 className="font-heading text-[length:var(--reading-h4)] font-semibold leading-[1.3] text-fg-strong">
-            {props.title}
+            <InlineRichText text={props.title} />
           </h4>
         )}
         <ul className="list-disc space-y-2.5 pl-6 text-fg marker:text-fg-faint">
@@ -346,7 +348,7 @@ const ExploreButtonComponent = defineComponent({
         <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2">
             <span className="font-heading text-[0.94em] font-semibold leading-snug text-fg-strong">
-              {props.title}
+              <InlineRichText text={props.title} />
             </span>
             {existingChild && (
               <span className="rounded-full border border-line px-2 py-0.5 text-[11px] font-medium leading-none text-fg-muted">
@@ -372,7 +374,9 @@ const ExploreGroupComponent = defineComponent({
     <div className="space-y-4 rounded-2xl border border-line bg-panel p-6 sm:p-7">
       <div className="font-heading flex items-center gap-2.5 text-[length:var(--reading-h4)] font-semibold text-fg-strong">
         <Compass className="h-4 w-4" />
-        <span>{props.title}</span>
+        <span>
+          <InlineRichText text={props.title} />
+        </span>
       </div>
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {(props.items ?? []).map((item, idx) => (
@@ -397,7 +401,7 @@ const CardComponent = defineComponent({
       <div className="space-y-5 rounded-2xl border border-line bg-card p-6 sm:p-8">
         <div className="space-y-1.5 pr-12">
           <h3 className="font-heading text-[length:var(--reading-h3)] font-semibold leading-[1.25] text-fg-strong">
-            {props.title}
+            <InlineRichText text={props.title} />
           </h3>
           {props.subtitle && (
             <p className="text-[0.88em] leading-[1.6] text-fg-muted">
@@ -429,7 +433,7 @@ const SectionComponent = defineComponent({
       <section className="space-y-6">
         <div className="space-y-2 pr-12">
           <h2 className="font-heading text-[length:var(--reading-h2)] font-bold leading-[1.18] tracking-tight text-fg-strong">
-            {props.title}
+            <InlineRichText text={props.title} />
           </h2>
           {props.summary && (
             <p className="text-[0.94em] leading-[1.68] text-fg-muted">
@@ -455,7 +459,7 @@ const PageComponent = defineComponent({
     <article className="space-y-10 sm:space-y-12">
       <header className="space-y-4 border-b border-line pb-8 sm:pb-10">
         <h1 className="font-heading text-[length:var(--reading-h1)] font-bold leading-[1.15] tracking-tight text-fg-strong">
-          {props.title}
+          <InlineRichText text={props.title} />
         </h1>
         {props.subtitle && (
           <p className="text-[1.06em] leading-[1.68] text-fg-muted">

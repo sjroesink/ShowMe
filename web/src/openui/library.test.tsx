@@ -89,12 +89,13 @@ describe("ShowMe OpenUI component library", () => {
     });
   });
 
-  it("renders inline backtick code formatting inside Text, KeyValueItem, BulletList, and Callout", () => {
+  it("renders inline backtick code formatting inside Text, KeyValueItem keys & values, headings, BulletList, and Callout", () => {
     const prog = [
-      'root = Page("Blocker Fix", "Guards `findBlockingGuard` safely.", [], [t1, kv1, bl1])',
+      'root = Page("`Blocker` Fix", "Guards `findBlockingGuard` safely.", [], [sec1])',
+      'sec1 = Section("`Fence` layers", "Summary", [t1, kv1, bl1])',
       't1 = Text("Calls `useBlocker(args => !isSuppressed())` when navigating.")',
-      'kv1 = KeyValueList("Voor en na", [kvItem])',
-      'kvItem = KeyValueItem("Na", "Checks `!isSuppressed()` before **confirm**")',
+      'kv1 = KeyValueList("`Mechanismen`", [kvItem])',
+      'kvItem = KeyValueItem("`check_foundations`", "Checks `!isSuppressed()` before **confirm**")',
       'bl1 = BulletList("Details", ["Avoids `Suspense` deadlock"])',
     ].join("\n");
 
@@ -103,10 +104,15 @@ describe("ShowMe OpenUI component library", () => {
     );
 
     const codeNodes = Array.from(container.querySelectorAll("code")).map((el) => el.textContent);
+    expect(codeNodes).toContain("Blocker");
+    expect(codeNodes).toContain("Fence");
+    expect(codeNodes).toContain("Mechanismen");
+    expect(codeNodes).toContain("check_foundations");
     expect(codeNodes).toContain("findBlockingGuard");
     expect(codeNodes).toContain("useBlocker(args => !isSuppressed())");
     expect(codeNodes).toContain("!isSuppressed()");
     expect(codeNodes).toContain("Suspense");
+    expect(container.textContent).not.toContain("`");
     expect(container.querySelector("strong")?.textContent).toBe("confirm");
   });
 });

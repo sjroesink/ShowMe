@@ -125,7 +125,9 @@ export function MermaidDiagramView({
     <div className="overflow-hidden rounded-xl border border-line bg-card">
       <div className="flex items-center gap-2.5 border-b border-line-soft px-5 py-3.5 pr-12">
         <GitBranch className="h-4 w-4 shrink-0 text-fg-muted" />
-        <span className="font-heading text-[15px] font-semibold text-fg-strong">{title}</span>
+        <span className="font-heading text-[15px] font-semibold text-fg-strong">
+          <InlineRichText text={title} />
+        </span>
       </div>
       <div className="p-6 sm:p-7">
         {svg ? (

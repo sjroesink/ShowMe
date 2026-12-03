@@ -27,6 +27,7 @@ import langTs from "@shikijs/langs/typescript";
 import langXml from "@shikijs/langs/xml";
 import langYaml from "@shikijs/langs/yaml";
 import { showMeCodeTheme } from "./codeTheme";
+import { InlineRichText } from "./InlineRichText";
 
 const LOADED_LANGS = new Set([
   "bash",
@@ -195,7 +196,9 @@ function CodeHeader({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-soft px-5 py-3.5 pr-12">
       <FileCode2 className="h-4 w-4 shrink-0 text-fg-muted" />
-      <span className="font-heading min-w-0 text-[15px] font-semibold text-fg-strong">{title}</span>
+      <span className="font-heading min-w-0 text-[15px] font-semibold text-fg-strong">
+        <InlineRichText text={title} />
+      </span>
       {filePath && (
         <span className="min-w-0 max-w-full flex-1 basis-48 truncate rounded-md bg-chip px-2.5 py-0.5 font-mono text-xs text-fg-muted">
           {filePath}
