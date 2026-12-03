@@ -166,4 +166,169 @@ describe("CodexAppServerDriver", () => {
 
     await driver.dispose();
   });
+
+  it("prompts for command, file change, and permissions approvals when interactive approvals are enabled", async () => {
+    const emitter = new EventEmitter();
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const received: any[] = [];
+
+    const proc = Object.assign(emitter, {
+      pid: 65432,
+      stdin,
+      stdout,
+      stderr,
+      killed: false,
+      kill() {
+        proc.killed = true;
+        proc.emit("close", 0);
+        return true;
+      },
+    }) as SpawnedProcess;
+
+    const send = (msg: unknown) => stdout.write(`${JSON.stringify(msg)}\n`);
+    const rl = readline.createInterface({ input: stdin, crlfDelay: Infinity });
+    rl.on("line", (line) => {
+      const msg = JSON.parse(line);
+      received.push(msg);
+      if (msg.method === "initialize") {
+        send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "codex-test" } });
+      } else if (msg.method === "thread/start") {
+        send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "thread_interactive" } } });
+      } else if (msg.method === "turn/start") {
+        const threadId = msg.params.threadId as string;
+        const turnId = "turn_interactive_1";
+        send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: turnId, status: "inProgress" } } });
+
+        send({
+          jsonrpc: "2.0",
+          id: "req_cmd",
+          method: "item/commandExecution/requestApproval",
+          params: {
+            threadId,
+            turnId,
+            itemId: "i1",
+            command: "git status",
+            cwd: "/workspace/other",
+            reason: "Inspect another repo",
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          id: "req_file",
+          method: "item/fileChange/requestApproval",
+          params: {
+            threadId,
+            turnId,
+            itemId: "i2",
+            reason: "Patch config",
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          id: "req_perm",
+          method: "item/permissions/requestApproval",
+          params: {
+            threadId,
+            turnId,
+            itemId: "i3",
+            reason: "Read Pulumi directory",
+            permissions: {
+              fileSystem: { read: ["/srv/infra/pulumi"] },
+            },
+          },
+        });
+
+        setTimeout(() => {
+          send({
+            jsonrpc: "2.0",
+            method: "item/agentMessage/delta",
+            params: { threadId, turnId, itemId: "m1", delta: "Checked infra config!" },
+          });
+          send({
+            jsonrpc: "2.0",
+            method: "turn/completed",
+            params: { threadId, turn: { id: turnId, status: "completed", error: null } },
+          });
+        }, 25);
+      }
+    });
+
+    const prompts: Array<{ kind: string; isMutation: boolean; title: string; detail: string }> = [];
+    const driver = new CodexAppServerDriver({ spawner: () => proc });
+    await driver.startSession({
+      sessionId: "sess_codex_interactive",
+      title: "Infra check",
+      sourceContext: "ctx",
+      allowApprovals: true,
+      onApprovalRequest: async (prompt) => {
+        prompts.push({
+          kind: prompt.kind,
+          isMutation: prompt.isMutation,
+          title: prompt.title,
+          detail: prompt.detail,
+        });
+        if (prompt.kind === "command") return "allow_session";
+        if (prompt.kind === "write") return "deny";
+        return "allow_session";
+      },
+    });
+
+    const res = await driver.streamChat(
+      {
+        requestId: "req_chat_int",
+        messageId: "m1",
+        activeNodeTitle: "Overview",
+        activeNodeSource: 'root = Page("Overview", "", [], [])',
+        userMessage: "Check infra",
+        references: [],
+        history: [],
+      },
+      () => {},
+    );
+
+    expect(res.content).toBe("Checked infra config!");
+
+    const threadStart = received.find((m) => m.method === "thread/start");
+    expect(threadStart.params.sandbox).toBe("workspace-write");
+    expect(threadStart.params.approvalPolicy).toBe("on-request");
+
+    const turnStart = received.find((m) => m.method === "turn/start");
+    expect(turnStart.params.approvalPolicy).toBe("on-request");
+
+    expect(prompts).toEqual([
+      {
+        kind: "command",
+        isMutation: true,
+        title: "Inspect another repo",
+        detail: "git status\n(cwd: /workspace/other)",
+      },
+      {
+        kind: "write",
+        isMutation: true,
+        title: "Patch config",
+        detail: "Apply proposed file changes",
+      },
+      {
+        kind: "read",
+        isMutation: false,
+        title: "Read Pulumi directory",
+        detail: "Read: /srv/infra/pulumi",
+      },
+    ]);
+
+    expect(received.find((m) => m.id === "req_cmd")?.result).toEqual({
+      decision: "acceptForSession",
+    });
+    expect(received.find((m) => m.id === "req_file")?.result).toEqual({
+      decision: "decline",
+    });
+    expect(received.find((m) => m.id === "req_perm")?.result).toEqual({
+      permissions: { fileSystem: { read: ["/srv/infra/pulumi"] } },
+      scope: "session",
+    });
+
+    await driver.dispose();
+  });
 });

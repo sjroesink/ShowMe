@@ -4,7 +4,7 @@ import { SHOWME_VERSION, buildOpenUiSystemPrompt } from "@showme/shared";
 import { defaultCommandExecutor, type CommandExecutor } from "../sources/index.js";
 import { OpenUiStreamSanitizer, normalizeAgentError } from "./openui-sanitizer.js";
 import {
-  CHAT_SYSTEM_PROMPT,
+  buildChatSystemPrompt,
   buildChatUserPrompt,
   buildNodeUserPrompt,
   type AgentAvailability,
@@ -16,6 +16,7 @@ import {
   type ProcessSpawner,
   type SessionInitContext,
   type SpawnedProcess,
+  type ToolApprovalPrompt,
 } from "./types.js";
 
 export interface CodexDriverOptions {
@@ -122,12 +123,17 @@ export class CodexAppServerDriver implements AgentDriver {
     );
   }
 
+  private isInteractiveApprovalsEnabled(): boolean {
+    return Boolean(this.sessionCtx?.allowApprovals && this.sessionCtx?.onApprovalRequest);
+  }
+
   private async startEphemeralThread(developerInstructions: string): Promise<string> {
+    const interactive = this.isInteractiveApprovalsEnabled();
     const threadRes = await this.sendRpc("thread/start", {
       cwd: this.sessionCtx?.workingDirectory ?? process.cwd(),
       model: this.model ?? null,
-      sandbox: "read-only",
-      approvalPolicy: "never",
+      sandbox: interactive ? "workspace-write" : "read-only",
+      approvalPolicy: interactive ? "on-request" : "never",
       developerInstructions,
       ephemeral: true,
     });
@@ -179,7 +185,9 @@ export class CodexAppServerDriver implements AgentDriver {
     }
 
     if (!this.chatThreadId || this.activeTurnsByThread.has(this.chatThreadId)) {
-      const chatId = await this.startEphemeralThread(CHAT_SYSTEM_PROMPT);
+      const chatId = await this.startEphemeralThread(
+        buildChatSystemPrompt(this.isInteractiveApprovalsEnabled()),
+      );
       if (!this.chatThreadId) {
         this.chatThreadId = chatId;
       }
@@ -348,7 +356,7 @@ export class CodexAppServerDriver implements AgentDriver {
       this.sendRpc("turn/start", {
         threadId: opts.threadId,
         input: [{ type: "text", text: opts.prompt, text_elements: [] }],
-        approvalPolicy: "never",
+        approvalPolicy: this.isInteractiveApprovalsEnabled() ? "on-request" : "never",
       })
         .then((res) => {
           const turnId = res?.turn?.id;
@@ -388,10 +396,10 @@ export class CodexAppServerDriver implements AgentDriver {
       return;
     }
 
-    // 2. Incoming ServerRequest (e.g. approval request) -> enforce read-only by declining
+    // 2. Incoming ServerRequest (e.g. approval request) -> route to interactive approval handler or decline
     if (msg.id !== undefined && typeof msg.method === "string") {
       if (APPROVAL_METHODS.has(msg.method)) {
-        this.sendRpcResponse(msg.id, { decision: "decline" });
+        this.handleApprovalServerRequest(msg.id, msg.method, (msg.params ?? {}) as Record<string, any>);
       } else {
         // Reject unsupported interactive tool requests cleanly
         if (this.proc?.stdin) {
@@ -399,7 +407,7 @@ export class CodexAppServerDriver implements AgentDriver {
             `${JSON.stringify({
               jsonrpc: "2.0",
               id: msg.id,
-              error: { code: -32601, message: `Read-only ShowMe client rejected ${msg.method}` },
+              error: { code: -32601, message: `ShowMe client rejected ${msg.method}` },
             })}\n`,
           );
         }
@@ -411,6 +419,109 @@ export class CodexAppServerDriver implements AgentDriver {
     if (typeof msg.method === "string") {
       this.handleNotification(msg.method, msg.params ?? {});
     }
+  }
+
+  private handleApprovalServerRequest(
+    id: string | number,
+    method: string,
+    params: Record<string, any>,
+  ): void {
+    const isPermissions = method === "item/permissions/requestApproval";
+
+    const sendDecline = () => {
+      if (isPermissions) {
+        this.sendRpcResponse(id, { permissions: {}, scope: "turn" });
+      } else {
+        this.sendRpcResponse(id, { decision: "decline" });
+      }
+    };
+
+    if (!this.isInteractiveApprovalsEnabled() || !this.sessionCtx?.onApprovalRequest) {
+      sendDecline();
+      return;
+    }
+
+    const prompt = this.buildCodexApprovalPrompt(method, params);
+    void this.sessionCtx
+      .onApprovalRequest(prompt)
+      .then((decision) => {
+        if (decision === "deny") {
+          sendDecline();
+          return;
+        }
+        if (isPermissions) {
+          const requested = (params.permissions ?? {}) as Record<string, any>;
+          const granted: Record<string, unknown> = {};
+          if (requested.network) granted.network = requested.network;
+          if (requested.fileSystem) granted.fileSystem = requested.fileSystem;
+          this.sendRpcResponse(id, {
+            permissions: granted,
+            scope: decision === "allow_session" ? "session" : "turn",
+          });
+          return;
+        }
+        this.sendRpcResponse(id, {
+          decision: decision === "allow_session" ? "acceptForSession" : "accept",
+        });
+      })
+      .catch(() => {
+        sendDecline();
+      });
+  }
+
+  private buildCodexApprovalPrompt(
+    method: string,
+    params: Record<string, any>,
+  ): ToolApprovalPrompt {
+    if (method === "item/commandExecution/requestApproval" || method === "execCommandApproval") {
+      const cmd = typeof params.command === "string" ? params.command : JSON.stringify(params);
+      const firstToken = cmd.trim().split(/\s+/)[0]?.toLowerCase() ?? "cmd";
+      return {
+        toolName: "Shell",
+        kind: "command",
+        title: typeof params.reason === "string" && params.reason.trim() ? params.reason : "Run shell command",
+        detail: params.cwd ? `${cmd}\n(cwd: ${String(params.cwd)})` : cmd,
+        isMutation: true,
+        sessionScopeKey: `codex:cmd:${firstToken}`,
+      };
+    }
+
+    if (method === "item/fileChange/requestApproval" || method === "applyPatchApproval") {
+      const grantRoot = typeof params.grantRoot === "string" ? params.grantRoot : undefined;
+      return {
+        toolName: "FileChange",
+        kind: "write",
+        title: typeof params.reason === "string" && params.reason.trim() ? params.reason : "Modify files",
+        detail: grantRoot ?? "Apply proposed file changes",
+        isMutation: true,
+        sessionScopeKey: grantRoot ? `codex:write:${grantRoot.toLowerCase()}` : "codex:write",
+      };
+    }
+
+    // item/permissions/requestApproval
+    const perms = (params.permissions ?? {}) as Record<string, any>;
+    const fsPerms = (perms.fileSystem ?? {}) as Record<string, any>;
+    const readPaths: string[] = Array.isArray(fsPerms.read) ? fsPerms.read : [];
+    const writePaths: string[] = Array.isArray(fsPerms.write) ? fsPerms.write : [];
+    const hasWrite = writePaths.length > 0;
+    const parts: string[] = [];
+    if (readPaths.length > 0) parts.push(`Read: ${readPaths.join(", ")}`);
+    if (writePaths.length > 0) parts.push(`Write: ${writePaths.join(", ")}`);
+    if (perms.network) parts.push(`Network: ${JSON.stringify(perms.network)}`);
+
+    return {
+      toolName: "Permissions",
+      kind: hasWrite ? "write" : readPaths.length > 0 ? "read" : perms.network ? "network" : "permission",
+      title:
+        typeof params.reason === "string" && params.reason.trim()
+          ? params.reason
+          : hasWrite
+            ? "Request write access"
+            : "Request additional access",
+      detail: parts.join("\n") || JSON.stringify(perms).slice(0, 400),
+      isMutation: hasWrite,
+      sessionScopeKey: `codex:perm:${parts.join("|").toLowerCase()}`,
+    };
   }
 
   private handleNotification(method: string, params: Record<string, any>): void {

@@ -1,6 +1,11 @@
 import type { EventEmitter } from "node:events";
 import type { Readable, Writable } from "node:stream";
-import type { AgentDriverId, BlockReference } from "@showme/shared";
+import type {
+  AgentDriverId,
+  ApprovalDecision,
+  ApprovalKind,
+  BlockReference,
+} from "@showme/shared";
 
 export interface AgentAvailability {
   driver: AgentDriverId;
@@ -9,11 +14,24 @@ export interface AgentAvailability {
   reason?: string;
 }
 
+export interface ToolApprovalPrompt {
+  toolName: string;
+  kind: ApprovalKind;
+  title: string;
+  detail: string;
+  isMutation: boolean;
+  sessionScopeKey?: string;
+}
+
+export type ApprovalHandler = (prompt: ToolApprovalPrompt) => Promise<ApprovalDecision>;
+
 export interface SessionInitContext {
   sessionId: string;
   title: string;
   sourceContext: string;
   workingDirectory?: string;
+  allowApprovals?: boolean;
+  onApprovalRequest?: ApprovalHandler;
 }
 
 export interface NodeStreamRequest {
@@ -75,20 +93,26 @@ export type ProcessSpawner = (
   options: { cwd?: string; env?: NodeJS.ProcessEnv },
 ) => SpawnedProcess;
 
-export const CHAT_SYSTEM_PROMPT = [
-  "You are ShowMe, a read-only visual code and pull-request review assistant.",
-  "You are answering in the persistent right-hand Chat & Comments sidebar next to an OpenUI explanation view.",
-  "Keep answers concise, direct, technically accurate, and formatted in clean Markdown (wrap code identifiers in backticks).",
-  "When the user attaches block references, ground your answer specifically in those referenced blocks and explain concrete edge cases or code paths.",
-  "IMPORTANT — Two response modes:",
-  "1. Questions / discussion: reply ONLY in concise Markdown. NEVER output raw OpenUI Lang in normal Q&A.",
-  "2. Requests to modify, translate, simplify, expand, or adjust the active view, diagram, or any block on the current page:",
-  "   - First write a brief 1-sentence confirmation in the user's language.",
-  "   - Then emit the COMPLETE updated OpenUI Lang program for the active page wrapped strictly between <<<OPENUI_UPDATE>>> and <<<END_OPENUI_UPDATE>>> markers (no markdown code fences inside).",
-  "   - Preserve all unchanged sections, diagrams, and ExploreGroup/ExploreButton items from the current view unless the user asked to remove them.",
-  "   - Keep using the exact OpenUI Lang component signatures present in the current view (Page, Section, Card, Text, MetricRow, Metric, KeyValueList, KeyValueItem, BulletList, RiskBadge, Callout, CodeBlock, CodeDiff, Diagram, ExploreGroup, ExploreButton).",
-  "Never claim to modify repository files or post comments to GitHub; you operate strictly in read-only mode.",
-].join("\n");
+export function buildChatSystemPrompt(allowApprovals = false): string {
+  return [
+    "You are ShowMe, an interactive visual code and pull-request review assistant.",
+    "You are answering in the persistent right-hand Chat & Comments sidebar next to an OpenUI explanation view.",
+    "Keep answers concise, direct, technically accurate, and formatted in clean Markdown (wrap code identifiers in backticks).",
+    "When the user attaches block references, ground your answer specifically in those referenced blocks and explain concrete edge cases or code paths.",
+    "IMPORTANT — Two response modes:",
+    "1. Questions / discussion: reply ONLY in concise Markdown. NEVER output raw OpenUI Lang in normal Q&A.",
+    "2. Requests to modify, translate, simplify, expand, or adjust the active view, diagram, or any block on the current page:",
+    "   - First write a brief 1-sentence confirmation in the user's language.",
+    "   - Then emit the COMPLETE updated OpenUI Lang program for the active page wrapped strictly between <<<OPENUI_UPDATE>>> and <<<END_OPENUI_UPDATE>>> markers (no markdown code fences inside).",
+    "   - Preserve all unchanged sections, diagrams, and ExploreGroup/ExploreButton items from the current view unless the user asked to remove them.",
+    "   - Keep using the exact OpenUI Lang component signatures present in the current view (Page, Section, Card, Text, MetricRow, Metric, KeyValueList, KeyValueItem, BulletList, RiskBadge, Callout, CodeBlock, CodeDiff, Diagram, ExploreGroup, ExploreButton).",
+    allowApprovals
+      ? "Interactive tool approvals are enabled: when the user asks you to inspect files/folders outside the workspace, run shell/gh/git commands, or edit files, invoke the appropriate tool so ShowMe can prompt the user for explicit approval before execution."
+      : "Never claim to modify repository files or post comments to GitHub; you operate strictly in read-only mode.",
+  ].join("\n");
+}
+
+export const CHAT_SYSTEM_PROMPT = buildChatSystemPrompt(false);
 
 export function buildNodeUserPrompt(req: NodeStreamRequest): string {
   const parts: string[] = [];

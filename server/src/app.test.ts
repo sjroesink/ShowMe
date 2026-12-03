@@ -571,4 +571,155 @@ describe("Hono HTTP & SSE API", () => {
 
     await manager.disposeAll();
   });
+
+  it("queues interactive approvals, resolves via POST /approvals/:approvalId, caches allow_session, and auto-denies when allowLocalPaths is false", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "showme-approvals-"));
+    const repository = new SessionRepository(tmpDir);
+    let capturedHandler:
+      | ((prompt: {
+          kind: "read" | "command" | "write" | "network" | "permission";
+          toolName: string;
+          title: string;
+          detail: string;
+          isMutation: boolean;
+          sessionScopeKey?: string;
+        }) => Promise<"allow_once" | "allow_session" | "deny">)
+      | undefined;
+    let capturedAllowApprovals: boolean | undefined;
+
+    const approvalDriver: AgentDriver = {
+      id: "claude",
+      async checkAvailability() {
+        return { driver: "claude", ok: true, version: "test" };
+      },
+      async startSession(ctx) {
+        capturedAllowApprovals = ctx.allowApprovals;
+        capturedHandler = ctx.onApprovalRequest;
+      },
+      async streamNode(req, onDelta) {
+        const text = `root = Page("${req.title}", "Ready", [], [])`;
+        onDelta(text);
+        return { openUiSource: text };
+      },
+      async streamChat(req, onDelta) {
+        const d1 = await capturedHandler?.({
+          kind: "read",
+          toolName: "Read",
+          title: "Read access",
+          detail: "/srv/infra/pulumi.yaml",
+          isMutation: false,
+          sessionScopeKey: "read:/srv/infra/pulumi.yaml",
+        });
+        // Second identical request should hit the session approval cache immediately
+        const d2 = await capturedHandler?.({
+          kind: "read",
+          toolName: "Read",
+          title: "Read access",
+          detail: "/srv/infra/pulumi.yaml",
+          isMutation: false,
+          sessionScopeKey: "read:/srv/infra/pulumi.yaml",
+        });
+        const reply = `Decisions: ${d1},${d2} (${req.userMessage})`;
+        onDelta(reply);
+        return { content: reply };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+
+    const source = loadFreeformPromptSource("Inspect infra");
+    const session = new ShowMeSession({
+      id: "sess_approvals",
+      driver: approvalDriver,
+      initialTitle: source.title,
+      initialSource: source.metadata,
+      sourceLoader: async () => source,
+      repository,
+      allowLocalPaths: true,
+    });
+    await session.start();
+    expect(capturedAllowApprovals).toBe(true);
+
+    const manager = new SessionManager({ repository, allowLocalPaths: true });
+    manager.register(session);
+    const app = createApp(manager);
+
+    const events: any[] = [];
+    const unsubscribe = session.subscribe((evt) => events.push(evt));
+
+    const chatRes = await app.request("/api/sessions/sess_approvals/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activeNodeId: "root",
+        message: "Check pulumi",
+        references: [],
+      }),
+    });
+    expect(chatRes.status).toBe(201);
+    const assistantId = (await chatRes.json()).assistantMessage.id as string;
+
+    // Wait for approval.requested event
+    await new Promise((r) => setTimeout(r, 20));
+    const liveState = await (await app.request("/api/sessions/sess_approvals")).json();
+    expect(liveState.pendingApprovals).toHaveLength(1);
+    const approvalId = liveState.pendingApprovals[0].id as string;
+
+    // Disk persistence should not write transient pendingApprovals
+    const diskState = await repository.load("sess_approvals");
+    expect(diskState?.pendingApprovals).toBeUndefined();
+
+    // Approve for session -> resolves first and auto-allows second cached call
+    const resolveRes = await app.request(
+      `/api/sessions/sess_approvals/approvals/${approvalId}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: "allow_session" }),
+      },
+    );
+    expect(resolveRes.status).toBe(200);
+
+    await new Promise((r) => setTimeout(r, 25));
+    const doneState = await (await app.request("/api/sessions/sess_approvals")).json();
+    expect(doneState.pendingApprovals ?? []).toEqual([]);
+    const reply = doneState.messages.find((m: any) => m.id === assistantId);
+    expect(reply.content).toBe("Decisions: allow_session,allow_session (Check pulumi)");
+    expect(events.filter((e) => e.type === "approval.requested")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "approval.resolved")).toHaveLength(1);
+
+    // Resolving an unknown approval returns 404
+    const missingRes = await app.request(
+      `/api/sessions/sess_approvals/approvals/${approvalId}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: "deny" }),
+      },
+    );
+    expect(missingRes.status).toBe(404);
+    unsubscribe();
+
+    // When allowLocalPaths is false, requestApproval immediately auto-denies
+    const lockedSession = new ShowMeSession({
+      id: "sess_locked",
+      driver: createFakeDriver(),
+      initialTitle: source.title,
+      initialSource: source.metadata,
+      sourceLoader: async () => source,
+      allowLocalPaths: false,
+    });
+    const denied = await lockedSession.requestApproval({
+      kind: "write",
+      toolName: "Edit",
+      title: "Edit file",
+      detail: "src/app.ts",
+      isMutation: true,
+    });
+    expect(denied).toBe("deny");
+
+    await manager.disposeAll();
+    await lockedSession.dispose();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
 });

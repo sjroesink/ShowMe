@@ -600,4 +600,50 @@ describe("ShowMe 3-pane App (Tree, OpenUI, Chat & Block References)", () => {
     expect(useShowMeStore.getState().mobilePane).toBe("chat");
     expect(chatTab).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("renders interactive approval cards from approval.requested events and posts approval decisions", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const session = buildFixtureSession();
+    useShowMeStore.getState().setSessionSnapshot(session);
+    render(<App autoConnect={false} />);
+
+    useShowMeStore.getState().applyEvent({
+      type: "approval.requested",
+      approval: {
+        id: "appr_1",
+        kind: "write",
+        toolName: "Edit",
+        title: "Edit src/config.ts",
+        detail: "src/config.ts",
+        isMutation: true,
+        status: "pending",
+        createdAt: "2026-12-03T09:00:00.000Z",
+      },
+    });
+
+    const queue = await screen.findByTestId("approval-queue");
+    expect(within(queue).getByText("Edit src/config.ts")).toBeInTheDocument();
+    expect(within(queue).getByText(/Edit · mutation/i)).toBeInTheDocument();
+    expect(within(queue).getByText("src/config.ts")).toBeInTheDocument();
+
+    // Mobile Chat tab badge highlights pending approval count
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(within(mobileNav).getByRole("button", { name: /Chat/i })).toHaveTextContent("1");
+
+    // Click "Allow for session" -> posts decision and removes card
+    fireEvent.click(within(queue).getByRole("button", { name: "Allow for session" }));
+    await waitFor(() => {
+      expect(calls).toContainEqual({
+        url: `/api/sessions/${session.id}/approvals/appr_1`,
+        body: { decision: "allow_session" },
+      });
+    });
+    expect(screen.queryByTestId("approval-queue")).not.toBeInTheDocument();
+  });
 });

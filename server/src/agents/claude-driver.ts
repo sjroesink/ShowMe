@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 import readline from "node:readline";
 import { buildOpenUiSystemPrompt } from "@showme/shared";
 import { defaultCommandExecutor, type CommandExecutor } from "../sources/index.js";
 import { OpenUiStreamSanitizer, normalizeAgentError } from "./openui-sanitizer.js";
 import {
-  CHAT_SYSTEM_PROMPT,
+  buildChatSystemPrompt,
   buildChatUserPrompt,
   buildNodeUserPrompt,
   type AgentAvailability,
@@ -16,11 +17,94 @@ import {
   type ProcessSpawner,
   type SessionInitContext,
   type SpawnedProcess,
+  type ToolApprovalPrompt,
 } from "./types.js";
 
 const CLAUDE_DISALLOWED_TOOLS = "Edit,Write,NotebookEdit";
 const CLAUDE_READONLY_TOOLS =
   "Read,Glob,Grep,Bash(git status *),Bash(git log *),Bash(git diff *),Bash(git show *),Bash(gh pr view *),Bash(gh pr diff *)";
+
+function describeClaudeToolApproval(
+  toolName: string,
+  input: Record<string, unknown>,
+): ToolApprovalPrompt {
+  const lower = toolName.toLowerCase();
+  const filePath =
+    typeof input.file_path === "string"
+      ? input.file_path
+      : typeof input.path === "string"
+        ? input.path
+        : typeof input.notebook_path === "string"
+          ? input.notebook_path
+          : undefined;
+  const command = typeof input.command === "string" ? input.command : undefined;
+  const url = typeof input.url === "string" ? input.url : undefined;
+  const query = typeof input.query === "string" ? input.query : undefined;
+
+  if (
+    lower === "edit" ||
+    lower === "write" ||
+    lower === "multiedit" ||
+    lower === "notebookedit"
+  ) {
+    const scopeDir = filePath ? path.dirname(filePath) : undefined;
+    return {
+      toolName,
+      kind: "write",
+      title: `${toolName} file`,
+      detail: filePath ?? JSON.stringify(input).slice(0, 400),
+      isMutation: true,
+      sessionScopeKey: scopeDir ? `claude:write:${scopeDir.toLowerCase()}` : `claude:write:${lower}`,
+    };
+  }
+
+  if (lower === "bash" || lower === "powershell" || lower === "shell") {
+    const firstToken = command?.trim().split(/\s+/)[0]?.toLowerCase() ?? "shell";
+    return {
+      toolName,
+      kind: "command",
+      title: `Run ${toolName} command`,
+      detail: command ?? JSON.stringify(input).slice(0, 400),
+      isMutation: true,
+      sessionScopeKey: `claude:cmd:${firstToken}`,
+    };
+  }
+
+  if (lower === "read" || lower === "glob" || lower === "grep" || lower === "ls") {
+    const scopeDir = filePath ? path.dirname(filePath) : undefined;
+    const detail =
+      filePath ??
+      (typeof input.pattern === "string" ? input.pattern : JSON.stringify(input).slice(0, 400));
+    return {
+      toolName,
+      kind: "read",
+      title: `${toolName} access`,
+      detail,
+      isMutation: false,
+      sessionScopeKey: scopeDir ? `claude:read:${scopeDir.toLowerCase()}` : `claude:read:${lower}`,
+    };
+  }
+
+  if (lower === "webfetch" || lower === "websearch") {
+    return {
+      toolName,
+      kind: "network",
+      title: `${toolName} request`,
+      detail: url ?? query ?? JSON.stringify(input).slice(0, 400),
+      isMutation: false,
+      sessionScopeKey: `claude:net:${lower}`,
+    };
+  }
+
+  return {
+    toolName,
+    kind: "permission",
+    title: `Use tool ${toolName}`,
+    detail: JSON.stringify(input).slice(0, 400),
+    isMutation: true,
+    sessionScopeKey: `claude:tool:${lower}`,
+  };
+}
 
 export interface ClaudeDriverOptions {
   executable?: string;
@@ -145,11 +229,14 @@ export class ClaudeCliDriver implements AgentDriver {
       throw new Error("Claude driver has been disposed.");
     }
 
+    const allowApprovals = Boolean(
+      this.sessionCtx?.allowApprovals && this.sessionCtx?.onApprovalRequest,
+    );
     const userPrompt = buildChatUserPrompt(req, this.sessionCtx?.sourceContext);
     const content = await this.runForkedTurn({
       requestId: req.requestId,
       prompt: userPrompt,
-      systemPrompt: CHAT_SYSTEM_PROMPT,
+      systemPrompt: buildChatSystemPrompt(allowApprovals),
       effort: "low",
       mode: "chat",
       useRootResume: Boolean(this.rootSessionId),
@@ -206,7 +293,12 @@ export class ClaudeCliDriver implements AgentDriver {
     }
   }
 
+  private isInteractiveApprovalsEnabled(): boolean {
+    return Boolean(this.sessionCtx?.allowApprovals && this.sessionCtx?.onApprovalRequest);
+  }
+
   private buildBaseArgs(systemPrompt: string, effort: "low" | "medium"): string[] {
+    const interactive = this.isInteractiveApprovalsEnabled();
     const args = [
       "-p",
       "--strict-mcp-config",
@@ -221,15 +313,72 @@ export class ClaudeCliDriver implements AgentDriver {
       effort,
       "--system-prompt",
       systemPrompt,
-      "--disallowedTools",
-      CLAUDE_DISALLOWED_TOOLS,
       "--allowedTools",
       CLAUDE_READONLY_TOOLS,
     ];
+    if (interactive) {
+      args.push("--permission-prompt-tool", "stdio");
+    } else {
+      args.push("--disallowedTools", CLAUDE_DISALLOWED_TOOLS);
+    }
     if (this.model) {
       args.push("--model", this.model);
     }
     return args;
+  }
+
+  private handleControlRequest(proc: SpawnedProcess, msg: Record<string, any>): void {
+    const requestId = typeof msg.request_id === "string" ? msg.request_id : "";
+    const req = (msg.request ?? {}) as Record<string, any>;
+    if (!requestId) return;
+
+    const sendResponse = (responsePayload: Record<string, unknown>) => {
+      if (!proc.stdin || proc.killed || proc.stdin.writableEnded) return;
+      try {
+        proc.stdin.write(
+          `${JSON.stringify({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: requestId,
+              response: responsePayload,
+            },
+          })}\n`,
+        );
+      } catch {
+        // Process already exited
+      }
+    };
+
+    if (req.subtype !== "can_use_tool") {
+      sendResponse({ behavior: "deny", message: `Unsupported control request '${String(req.subtype ?? "")}'.` });
+      return;
+    }
+
+    const toolName = typeof req.tool_name === "string" ? req.tool_name : "Tool";
+    const input =
+      req.input && typeof req.input === "object"
+        ? (req.input as Record<string, unknown>)
+        : {};
+
+    if (!this.isInteractiveApprovalsEnabled() || !this.sessionCtx?.onApprovalRequest) {
+      sendResponse({ behavior: "deny", message: "Interactive approvals are disabled." });
+      return;
+    }
+
+    const prompt = describeClaudeToolApproval(toolName, input);
+    void this.sessionCtx
+      .onApprovalRequest(prompt)
+      .then((decision) => {
+        if (decision === "allow_once" || decision === "allow_session") {
+          sendResponse({ behavior: "allow", updatedInput: input });
+        } else {
+          sendResponse({ behavior: "deny", message: "User denied this action in ShowMe." });
+        }
+      })
+      .catch(() => {
+        sendResponse({ behavior: "deny", message: "Approval request was cancelled." });
+      });
   }
 
   private spawnRootProcess(ctx: SessionInitContext): void {
@@ -319,6 +468,11 @@ export class ClaudeCliDriver implements AgentDriver {
       this.rootSessionId = msg.session_id;
     }
 
+    if (msg.type === "control_request" && this.rootProc) {
+      this.handleControlRequest(this.rootProc, msg);
+      return;
+    }
+
     const turn = this.rootActiveTurn;
     if (!turn) return;
 
@@ -400,6 +554,10 @@ export class ClaudeCliDriver implements AgentDriver {
           if (!this.rootSessionId && typeof msg.session_id === "string" && msg.session_id) {
             this.rootSessionId = msg.session_id;
           }
+          if (msg.type === "control_request") {
+            this.handleControlRequest(proc, msg);
+            return;
+          }
           this.processStreamEvent(msg, turn);
         });
       }
@@ -420,7 +578,10 @@ export class ClaudeCliDriver implements AgentDriver {
         },
       });
       proc.stdin?.write(`${payload}\n`);
-      proc.stdin?.end();
+      // Keep stdin open when interactive approvals are enabled so control_response can be written back
+      if (!this.isInteractiveApprovalsEnabled()) {
+        proc.stdin?.end();
+      }
     });
   }
 

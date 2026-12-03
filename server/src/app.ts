@@ -12,6 +12,7 @@ import {
   DrilldownRequestSchema,
   PromoteChatRequestSchema,
   RenameSessionRequestSchema,
+  ResolveApprovalRequestSchema,
   RetryChatRequestSchema,
   RetryNodeRequestSchema,
   SHOWME_VERSION,
@@ -451,6 +452,23 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
     try {
       const result = await session.retryChat(parsed.data.messageId, parsed.data.activeNodeId);
       return c.json(result, 200);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post("/api/sessions/:id/approvals/:approvalId", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = ResolveApprovalRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid approval decision", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const approval = session.resolveApproval(c.req.param("approvalId"), parsed.data.decision);
+      return c.json({ approval }, 200);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
     }

@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import type {
   AddRootRequest,
   AgentDriverId,
+  ApprovalDecision,
+  ApprovalRequest,
   ChatMessage,
   ChatRequest,
   CreateSessionRequest,
@@ -14,7 +16,7 @@ import type {
   SourceMetadata,
   Stage2Status,
 } from "@showme/shared";
-import { ChatStreamRouter, type AgentDriver } from "./agents/index.js";
+import { ChatStreamRouter, type AgentDriver, type ToolApprovalPrompt } from "./agents/index.js";
 import {
   LocalPathsDisabledError,
   isLocalPathTarget,
@@ -123,6 +125,15 @@ export class ShowMeSession {
   private state: SessionState;
   private readonly sourcesByRootId = new Map<string, LoadedSourceContext>();
   private readonly rootSourceInFlight = new Map<string, Promise<LoadedSourceContext | null>>();
+  private readonly pendingApprovals = new Map<
+    string,
+    {
+      request: ApprovalRequest;
+      scopeKey?: string;
+      resolve: (decision: ApprovalDecision) => void;
+    }
+  >();
+  private readonly sessionApprovedKeys = new Set<string>();
   private driverInitPromise: Promise<AgentDriver> | null = null;
   private driverStarted = false;
   private started = false;
@@ -219,7 +230,13 @@ export class ShowMeSession {
   }
 
   getState(): SessionState {
-    return structuredClone(this.state);
+    const snapshot = structuredClone(this.state);
+    if (this.pendingApprovals.size > 0) {
+      snapshot.pendingApprovals = Array.from(this.pendingApprovals.values()).map((entry) =>
+        structuredClone(entry.request),
+      );
+    }
+    return snapshot;
   }
 
   subscribe(listener: Subscriber): () => void {
@@ -590,9 +607,74 @@ export class ShowMeSession {
     return this.hydratedFromDisk;
   }
 
+  resolveApproval(approvalId: string, decision: ApprovalDecision): ApprovalRequest {
+    const entry = this.pendingApprovals.get(approvalId);
+    if (!entry) {
+      throw new Error(`Approval request '${approvalId}' not found or already resolved.`);
+    }
+    this.pendingApprovals.delete(approvalId);
+
+    if (decision === "allow_session" && entry.scopeKey) {
+      this.sessionApprovedKeys.add(entry.scopeKey);
+    }
+
+    const status = decision === "deny" ? "denied" : "allowed";
+    const resolved: ApprovalRequest = {
+      ...entry.request,
+      status,
+      decision,
+    };
+
+    this.emit({
+      type: "approval.resolved",
+      approvalId: resolved.id,
+      status,
+      decision,
+    });
+    entry.resolve(decision);
+    return resolved;
+  }
+
+  private requestApproval(prompt: ToolApprovalPrompt): Promise<ApprovalDecision> {
+    if (!this.allowLocalPaths || this.disposed) {
+      return Promise.resolve("deny");
+    }
+
+    if (prompt.sessionScopeKey && this.sessionApprovedKeys.has(prompt.sessionScopeKey)) {
+      return Promise.resolve("allow_session");
+    }
+
+    const request: ApprovalRequest = {
+      id: nextSessionId("appr"),
+      toolName: prompt.toolName,
+      kind: prompt.kind,
+      title: prompt.title,
+      detail: prompt.detail,
+      isMutation: prompt.isMutation,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+
+    return new Promise<ApprovalDecision>((resolve) => {
+      this.pendingApprovals.set(request.id, {
+        request,
+        scopeKey: prompt.sessionScopeKey,
+        resolve,
+      });
+      this.emit({
+        type: "approval.requested",
+        approval: structuredClone(request),
+      });
+    });
+  }
+
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    for (const [id, entry] of this.pendingApprovals.entries()) {
+      this.pendingApprovals.delete(id);
+      entry.resolve("deny");
+    }
     await this.persist();
     this.subscribers.clear();
     if (this.driver) {
@@ -604,7 +686,9 @@ export class ShowMeSession {
     if (!this.onPersist) return;
     this.state.updatedAt = new Date().toISOString();
     try {
-      await this.onPersist(this.getState());
+      const toSave = structuredClone(this.state);
+      delete toSave.pendingApprovals;
+      await this.onPersist(toSave);
     } catch {
       // Never crash active streaming on transient disk errors
     }
@@ -658,6 +742,10 @@ export class ShowMeSession {
               rootNode?.openUiSource?.slice(0, 8000) ??
               this.state.title,
             workingDirectory: contextSeed?.workingDirectory ?? this.cwd,
+            allowApprovals: this.allowLocalPaths,
+            onApprovalRequest: this.allowLocalPaths
+              ? (prompt) => this.requestApproval(prompt)
+              : undefined,
           });
           this.driverStarted = true;
         }

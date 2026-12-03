@@ -108,6 +108,28 @@ export type BlockReference = z.infer<typeof BlockReferenceSchema>;
 export const ChatMessageStatusSchema = z.enum(["streaming", "ready", "error"]);
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;
 
+export const ApprovalKindSchema = z.enum(["read", "command", "write", "network", "permission"]);
+export type ApprovalKind = z.infer<typeof ApprovalKindSchema>;
+
+export const ApprovalDecisionSchema = z.enum(["allow_once", "allow_session", "deny"]);
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+
+export const ApprovalStatusSchema = z.enum(["pending", "allowed", "denied"]);
+export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
+
+export const ApprovalRequestSchema = z.object({
+  id: z.string().min(1),
+  toolName: z.string().min(1),
+  kind: ApprovalKindSchema,
+  title: z.string().min(1),
+  detail: z.string(),
+  isMutation: z.boolean(),
+  status: ApprovalStatusSchema,
+  decision: ApprovalDecisionSchema.optional(),
+  createdAt: z.string(),
+});
+export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+
 export const SuggestedBranchSchema = z.object({
   title: z.string().min(1),
   focusHint: z.string().min(1),
@@ -139,6 +161,7 @@ export const SessionStateSchema = z.object({
   rootNodeIds: z.array(z.string().min(1)).optional(),
   nodes: z.record(z.string(), ExplorationNodeSchema),
   messages: z.array(ChatMessageSchema),
+  pendingApprovals: z.array(ApprovalRequestSchema).optional(),
   createdAt: z.string(),
   updatedAt: z.string().optional(),
 });
@@ -215,6 +238,11 @@ export const RetryChatRequestSchema = z.object({
 });
 export type RetryChatRequest = z.infer<typeof RetryChatRequestSchema>;
 
+export const ResolveApprovalRequestSchema = z.object({
+  decision: ApprovalDecisionSchema,
+});
+export type ResolveApprovalRequest = z.infer<typeof ResolveApprovalRequestSchema>;
+
 export const ServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session.snapshot"),
@@ -280,6 +308,16 @@ export const ServerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("chat.promoted"),
     messageId: z.string().min(1),
     nodeId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("approval.requested"),
+    approval: ApprovalRequestSchema,
+  }),
+  z.object({
+    type: z.literal("approval.resolved"),
+    approvalId: z.string().min(1),
+    status: ApprovalStatusSchema,
+    decision: ApprovalDecisionSchema,
   }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEventSchema>;

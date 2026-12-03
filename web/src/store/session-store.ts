@@ -3,6 +3,8 @@ import {
   AgentDriverIdSchema,
   ServerEventSchema,
   type AgentDriverId,
+  type ApprovalDecision,
+  type ApprovalRequest,
   type BlockReference,
   type ChatMessage,
   type CreateSessionRequest,
@@ -161,6 +163,7 @@ export interface ShowMeStore {
   connectionStatus: "idle" | "connecting" | "connected" | "error";
   connectionError: string | null;
   draftReferences: BlockReference[];
+  pendingApprovals: ApprovalRequest[];
   highlightedBlockId: string | null;
   chatFocusNonce: number;
 
@@ -186,6 +189,7 @@ export interface ShowMeStore {
   promoteChat: (messageId: string) => Promise<void>;
   retryNode: (nodeId: string) => Promise<void>;
   retryChat: (messageId: string) => Promise<void>;
+  resolveApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   cancelRequest: (requestId: string) => Promise<void>;
   reset: () => void;
 }
@@ -200,6 +204,7 @@ const INITIAL_STATE = {
   connectionStatus: "idle" as const,
   connectionError: null as string | null,
   draftReferences: [] as BlockReference[],
+  pendingApprovals: [] as ApprovalRequest[],
   highlightedBlockId: null as string | null,
   chatFocusNonce: 0,
 };
@@ -228,6 +233,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       return {
         session,
         sessions: upsertSummary(state.sessions, summaryFromSession(session)),
+        pendingApprovals: (session.pendingApprovals ?? []).filter((a) => a.status === "pending"),
         emptyServerState: false,
         activeNodeId: resolvedNodeId,
         connectionStatus: "connected",
@@ -462,6 +468,21 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
           };
         }
 
+        case "approval.requested": {
+          if (state.pendingApprovals.some((a) => a.id === event.approval.id)) {
+            return state;
+          }
+          return {
+            pendingApprovals: [...state.pendingApprovals, event.approval],
+          };
+        }
+
+        case "approval.resolved": {
+          return {
+            pendingApprovals: state.pendingApprovals.filter((a) => a.id !== event.approvalId),
+          };
+        }
+
         default:
           return state;
       }
@@ -572,6 +593,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
     closeActiveEventSource();
     set({
       draftReferences: [],
+      pendingApprovals: [],
       highlightedBlockId: null,
       emptyServerState: false,
       activeNodeId: "root",
@@ -615,6 +637,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       activeNodeId: created.rootNodeId,
       mobilePane: "view",
       draftReferences: [],
+      pendingApprovals: created.pendingApprovals ?? [],
       highlightedBlockId: null,
       connectionStatus: "connected",
       connectionError: null,
@@ -678,6 +701,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
           session: null,
           emptyServerState: true,
           draftReferences: [],
+          pendingApprovals: [],
           highlightedBlockId: null,
           connectionStatus: "connected",
           connectionError: null,
@@ -896,6 +920,24 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
         error: body.error ?? "Retry failed.",
       });
     }
+  },
+
+  async resolveApproval(approvalId, decision) {
+    const session = get().session;
+    if (!session) return;
+
+    set((state) => ({
+      pendingApprovals: state.pendingApprovals.filter((a) => a.id !== approvalId),
+    }));
+
+    await fetch(
+      `/api/sessions/${encodeURIComponent(session.id)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      },
+    );
   },
 
   async cancelRequest(requestId) {

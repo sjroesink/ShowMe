@@ -6,6 +6,8 @@ import {
   MessageSquare,
   RotateCcw,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { InlineRichText } from "../openui/InlineRichText";
@@ -18,12 +20,14 @@ export function ChatSidebar() {
   const session = useShowMeStore((s) => s.session);
   const mobilePane = useShowMeStore((s) => s.mobilePane);
   const draftReferences = useShowMeStore((s) => s.draftReferences);
+  const pendingApprovals = useShowMeStore((s) => s.pendingApprovals);
   const chatFocusNonce = useShowMeStore((s) => s.chatFocusNonce);
   const removeDraftReference = useShowMeStore((s) => s.removeDraftReference);
   const jumpToReference = useShowMeStore((s) => s.jumpToReference);
   const sendChat = useShowMeStore((s) => s.sendChat);
   const promoteChat = useShowMeStore((s) => s.promoteChat);
   const retryChat = useShowMeStore((s) => s.retryChat);
+  const resolveApproval = useShowMeStore((s) => s.resolveApproval);
   const selectNode = useShowMeStore((s) => s.selectNode);
 
   const [input, setInput] = useState("");
@@ -166,6 +170,73 @@ export function ChatSidebar() {
         ))}
         <div ref={endRef} />
       </div>
+
+      {pendingApprovals.length > 0 && (
+        <div
+          data-testid="approval-queue"
+          className="max-h-72 space-y-2 overflow-y-auto border-t border-line bg-canvas/60 px-3 py-2.5"
+        >
+          {pendingApprovals.map((approval) => (
+            <div
+              key={approval.id}
+              data-testid={`approval-card-${approval.id}`}
+              className={`space-y-2 rounded-xl border p-3 text-xs ${
+                approval.isMutation
+                  ? "border-warn/40 bg-warn-bg"
+                  : "border-line-strong bg-card"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 font-semibold text-fg-strong">
+                  {approval.isMutation ? (
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warn" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-ok" />
+                  )}
+                  <span className="truncate">{approval.title}</span>
+                </div>
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${
+                    approval.isMutation
+                      ? "bg-card/80 text-warn"
+                      : "bg-chip text-fg-muted"
+                  }`}
+                >
+                  {approval.isMutation ? `${approval.toolName} · mutation` : approval.toolName}
+                </span>
+              </div>
+
+              <pre className="max-h-24 overflow-auto rounded-md border border-line bg-code px-2 py-1.5 font-mono text-[11px] leading-snug text-fg whitespace-pre-wrap break-all">
+                {approval.detail}
+              </pre>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void resolveApproval(approval.id, "allow_once")}
+                  className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-on-accent hover:opacity-90 cursor-pointer"
+                >
+                  Allow once
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void resolveApproval(approval.id, "allow_session")}
+                  className="rounded-md border border-line-strong bg-card px-2.5 py-1 text-[11px] font-medium text-fg-strong hover:bg-chip cursor-pointer"
+                >
+                  Allow for session
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void resolveApproval(approval.id, "deny")}
+                  className="ml-auto rounded-md border border-bad/30 bg-card px-2.5 py-1 text-[11px] font-medium text-bad hover:bg-bad-bg cursor-pointer"
+                >
+                  Deny
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2 border-t border-line p-3">
         {draftReferences.length > 0 && (

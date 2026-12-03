@@ -161,6 +161,7 @@ export function App({ autoConnect = true }: AppProps) {
   const mobilePane = useShowMeStore((s) => s.mobilePane);
   const setMobilePane = useShowMeStore((s) => s.setMobilePane);
   const draftReferences = useShowMeStore((s) => s.draftReferences);
+  const pendingApprovals = useShowMeStore((s) => s.pendingApprovals);
   const connectionStatus = useShowMeStore((s) => s.connectionStatus);
   const connectionError = useShowMeStore((s) => s.connectionError);
   const bootstrap = useShowMeStore((s) => s.bootstrap);
@@ -223,7 +224,11 @@ export function App({ autoConnect = true }: AppProps) {
   const trail = session ? getBreadcrumbTrail(session.nodes, activeNodeId) : [];
   const nodeCount = session ? Object.keys(session.nodes).length : 0;
   const chatBadgeCount =
-    draftReferences.length > 0 ? draftReferences.length : (session?.messages.length ?? 0);
+    pendingApprovals.length > 0
+      ? pendingApprovals.length
+      : draftReferences.length > 0
+        ? draftReferences.length
+        : (session?.messages.length ?? 0);
 
   const handleOpenUiAction = (event: ActionEvent) => {
     if (event.type === "explore_drilldown") {
@@ -473,7 +478,7 @@ export function App({ autoConnect = true }: AppProps) {
           {chatBadgeCount > 0 && (
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${
-                draftReferences.length > 0
+                pendingApprovals.length > 0 || draftReferences.length > 0
                   ? "bg-accent text-on-accent"
                   : "bg-chip text-fg-muted"
               }`}
