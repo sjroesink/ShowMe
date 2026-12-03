@@ -440,7 +440,10 @@ export class ShowMeSession {
       prevUserMsg && prevUserMsg !== targetMsg
         ? `User question: ${prevUserMsg.content}`
         : "",
-      `Chat context:\n${targetMsg.content}`,
+      targetMsg.content.trim() ? `Chat context:\n${targetMsg.content}` : "",
+      targetMsg.openUiSource?.trim()
+        ? `Inline chat OpenUI context:\n${targetMsg.openUiSource}`
+        : "",
       refs.length > 0
         ? `Referenced blocks: ${refs.map((r) => `${r.nodeTitle} > ${r.label}`).join(", ")}`
         : "",
@@ -576,6 +579,7 @@ export class ShowMeSession {
     }
 
     targetMsg.content = "";
+    targetMsg.openUiSource = undefined;
     targetMsg.error = undefined;
     targetMsg.status = "streaming";
     this.emit({
@@ -583,6 +587,7 @@ export class ShowMeSession {
       messageId: targetMsg.id,
       status: "streaming",
       content: "",
+      openUiSource: "",
     });
     void this.persist();
 
@@ -968,6 +973,17 @@ export class ShowMeSession {
           delta,
         });
       },
+      onChatOpenUiStart: () => {
+        assistantMessage.openUiSource = assistantMessage.openUiSource ?? "";
+      },
+      onChatOpenUiDelta: (delta) => {
+        assistantMessage.openUiSource = (assistantMessage.openUiSource ?? "") + delta;
+        this.emit({
+          type: "chat.openui.delta",
+          messageId: assistantMessage.id,
+          delta,
+        });
+      },
       onOpenUiStart: () => {
         if (!activeNode) return;
         updatingActiveNode = true;
@@ -999,7 +1015,12 @@ export class ShowMeSession {
       const history = this.state.messages
         .filter((m) => m.id !== assistantMessage.id && m.status === "ready")
         .slice(-8)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({
+          role: m.role,
+          content:
+            m.content.trim() ||
+            (m.openUiSource ? `[Rendered inline chat UI]\n${m.openUiSource.slice(0, 600)}` : ""),
+        }));
 
       const res = await driver.streamChat(
         {
@@ -1014,7 +1035,12 @@ export class ShowMeSession {
         (delta) => router.push(delta),
       );
 
-      if (!router.getChatText() && !router.didUpdateOpenUi() && res.content) {
+      if (
+        !router.getChatText() &&
+        !router.didUpdateOpenUi() &&
+        !router.didRenderChatOpenUi() &&
+        res.content
+      ) {
         router.push(res.content);
       }
       router.flush();
@@ -1029,6 +1055,11 @@ export class ShowMeSession {
           status: "ready",
           openUiSource: activeNode.openUiSource,
         });
+      }
+
+      if (router.didRenderChatOpenUi()) {
+        const cleanedUi = router.getChatOpenUiText().trim();
+        assistantMessage.openUiSource = cleanedUi || undefined;
       }
 
       if (router.didUpdateOpenUi() && !assistantMessage.content.trim()) {
@@ -1046,6 +1077,7 @@ export class ShowMeSession {
         type: "chat.status",
         messageId: assistantMessage.id,
         status: "ready",
+        openUiSource: assistantMessage.openUiSource,
       });
       await this.persist();
     } catch (err) {

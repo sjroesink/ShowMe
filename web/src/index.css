@@ -171,6 +171,73 @@ body {
   }
 }
 
+/*
+ * Compact OpenUI scope when the assistant renders rich UI blocks directly inside
+ * the narrow Chat & Comments sidebar.
+ */
+.showme-chat-openui {
+  --reading-size: 0.9rem;
+  --reading-h1: 1.05rem;
+  --reading-h2: 0.96rem;
+  --reading-h3: 0.92rem;
+  --reading-h4: 0.88rem;
+
+  font-size: var(--reading-size);
+  line-height: 1.58;
+  overflow-wrap: break-word;
+}
+
+.showme-chat-openui [data-block-actions] {
+  display: none;
+}
+
+.showme-chat-openui article {
+  gap: 0.75rem;
+}
+
+.showme-chat-openui article > header {
+  padding-bottom: 0.65rem;
+}
+
+.showme-chat-openui .showme-sections {
+  margin-top: 0.75rem;
+}
+
+.showme-chat-openui .showme-sections > div + div {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+}
+
+.showme-chat-openui .rounded-2xl,
+.showme-chat-openui .rounded-xl {
+  padding: 0.85rem;
+}
+
+.showme-chat-openui .pr-12,
+.showme-chat-openui .pr-11,
+.showme-chat-openui .sm\:pr-14 {
+  padding-right: 0.85rem;
+}
+
+.showme-chat-openui .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.showme-chat-openui .sm\:flex-row {
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.showme-chat-openui .sm\:w-52 {
+  width: auto;
+}
+
+.showme-chat-openui pre {
+  padding: 0.65rem 0.75rem;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 /* Shiki output: the theme writes var(--code-*) colours, so only the block itself needs styling. */
 .shiki,
 .shiki code {

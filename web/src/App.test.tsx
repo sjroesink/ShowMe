@@ -646,4 +646,78 @@ describe("ShowMe 3-pane App (Tree, OpenUI, Chat & Block References)", () => {
     });
     expect(screen.queryByTestId("approval-queue")).not.toBeInTheDocument();
   });
+
+  it("renders inline OpenUI inside chat bubbles without altering the active page and supports ExploreButton drilldowns from chat", async () => {
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/drilldown")) {
+        return new Response(
+          JSON.stringify({
+            created: true,
+            node: {
+              id: "node_from_chat_ui",
+              parentId: "root",
+              childIds: [],
+              triggerKey: "python-tradeoffs",
+              title: "Python Trade-offs",
+              prompt: "Compare",
+              openUiSource: 'root = Page("Python Trade-offs", "Detailed comparison.", [], [])',
+              status: "ready",
+              createdAt: "2026-12-03T11:30:00.000Z",
+              updatedAt: "2026-12-03T11:30:00.000Z",
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const session = buildFixtureSession();
+    useShowMeStore.getState().setSessionSnapshot(session);
+    render(<App autoConnect={false} />);
+
+    useShowMeStore.getState().applyEvent({
+      type: "chat.created",
+      message: {
+        id: "m_inline_ui",
+        role: "assistant",
+        content: "Kort overzicht:",
+        references: [],
+        status: "streaming",
+        createdAt: "2026-12-03T11:29:00.000Z",
+      },
+    });
+    useShowMeStore.getState().applyEvent({
+      type: "chat.openui.delta",
+      messageId: "m_inline_ui",
+      delta: [
+        'root = Page("Waarom Python?", "", [], [c1, exp])',
+        'c1 = Callout("info", "Ecosysteem", "Snelle CLI-scripting zonder build-stap.")',
+        'exp = ExploreGroup("Verder uitdiepen", [e1])',
+        'e1 = ExploreButton("python-tradeoffs", "Python Trade-offs", "Vergelijk met Go en TypeScript")',
+      ].join("\n"),
+    });
+    useShowMeStore.getState().applyEvent({
+      type: "chat.status",
+      messageId: "m_inline_ui",
+      status: "ready",
+    });
+
+    const chatUi = await screen.findByTestId("chat-openui");
+    expect(within(chatUi).getByText("Waarom Python?")).toBeInTheDocument();
+    expect(within(chatUi).getByText("Snelle CLI-scripting zonder build-stap.")).toBeInTheDocument();
+    // Main active page is untouched
+    expect(screen.getByText("Short-lived JWT rotation.")).toBeInTheDocument();
+
+    // Clicking ExploreButton inside chat UI opens the drilldown branch
+    fireEvent.click(within(chatUi).getByRole("button", { name: /Python Trade-offs/i }));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `/api/sessions/${session.id}/drilldown`,
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+  });
 });

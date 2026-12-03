@@ -3,8 +3,13 @@ import { OpenUiStreamSanitizer } from "./openui-sanitizer.js";
 export const OPENUI_UPDATE_START = "<<<OPENUI_UPDATE>>>";
 export const OPENUI_UPDATE_END = "<<<END_OPENUI_UPDATE>>>";
 
+export const CHAT_OPENUI_START = "<<<CHAT_OPENUI>>>";
+export const CHAT_OPENUI_END = "<<<END_CHAT_OPENUI>>>";
+
 export interface ChatStreamRouterCallbacks {
   onChatDelta: (chunk: string) => void;
+  onChatOpenUiStart?: () => void;
+  onChatOpenUiDelta?: (chunk: string) => void;
   onOpenUiStart: () => void;
   onOpenUiDelta: (chunk: string) => void;
 }
@@ -28,25 +33,50 @@ function looksLikeRawOpenUiStart(trimmed: string): boolean {
 function couldStillBeRawOpenUiPrefix(trimmed: string): boolean {
   if (!trimmed) return true;
   if (trimmed.length > 48) return false;
-  const candidates = ["root = Page(", "```openui-lang\nroot = Page(", "```openui\nroot = Page(", "```\nroot = Page(", OPENUI_UPDATE_START];
+  const candidates = [
+    "root = Page(",
+    "```openui-lang\nroot = Page(",
+    "```openui\nroot = Page(",
+    "```\nroot = Page(",
+    OPENUI_UPDATE_START,
+    CHAT_OPENUI_START,
+  ];
   return candidates.some((c) => c.startsWith(trimmed));
+}
+
+function findNextStartMarker(text: string): { kind: "page" | "chat_ui"; index: number; length: number } | null {
+  const pageIdx = text.indexOf(OPENUI_UPDATE_START);
+  const chatUiIdx = text.indexOf(CHAT_OPENUI_START);
+
+  if (pageIdx === -1 && chatUiIdx === -1) return null;
+  if (pageIdx !== -1 && (chatUiIdx === -1 || pageIdx <= chatUiIdx)) {
+    return { kind: "page", index: pageIdx, length: OPENUI_UPDATE_START.length };
+  }
+  return { kind: "chat_ui", index: chatUiIdx, length: CHAT_OPENUI_START.length };
 }
 
 /**
  * Stateful streaming router for chat turns.
  *
- * Keeps normal conversational Markdown in the chat sidebar while automatically
- * routing OpenUI updates (`<<<OPENUI_UPDATE>>>...<<<END_OPENUI_UPDATE>>>`, or
- * accidental raw `root = Page(...)` output) directly to the active center node.
+ * Routes three output streams cleanly:
+ * 1. Normal conversational Markdown -> chat sidebar (`onChatDelta`)
+ * 2. Inline chat UI (`<<<CHAT_OPENUI>>>...<<<END_CHAT_OPENUI>>>`, OR accidental raw
+ *    `root = Page(...)` output without an explicit page-update marker) -> rendered
+ *    as compact OpenUI directly inside the chat bubble (`onChatOpenUiDelta`), NEVER
+ *    silently overwriting the active center page.
+ * 3. Explicit active page edits (`<<<OPENUI_UPDATE>>>...<<<END_OPENUI_UPDATE>>>`) ->
+ *    updates the active center node (`onOpenUiDelta`).
  */
 export class ChatStreamRouter {
   private readonly cb: ChatStreamRouterCallbacks;
-  private mode: "chat" | "openui" | "after_openui" = "chat";
+  private mode: "chat" | "page_openui" | "chat_openui" = "chat";
   private pending = "";
   private emittedAnyChat = false;
-  private hasOpenUiUpdate = false;
+  private hasPageOpenUiUpdate = false;
+  private hasChatOpenUi = false;
   private chatText = "";
-  private sanitizer = new OpenUiStreamSanitizer();
+  private pageSanitizer = new OpenUiStreamSanitizer();
+  private chatUiSanitizer = new OpenUiStreamSanitizer();
 
   constructor(callbacks: ChatStreamRouterCallbacks) {
     this.cb = callbacks;
@@ -63,7 +93,11 @@ export class ChatStreamRouter {
   }
 
   didUpdateOpenUi(): boolean {
-    return this.hasOpenUiUpdate;
+    return this.hasPageOpenUiUpdate;
+  }
+
+  didRenderChatOpenUi(): boolean {
+    return this.hasChatOpenUi;
   }
 
   getChatText(): string {
@@ -71,7 +105,11 @@ export class ChatStreamRouter {
   }
 
   getOpenUiText(): string {
-    return this.sanitizer.getFullText();
+    return this.pageSanitizer.getFullText();
+  }
+
+  getChatOpenUiText(): string {
+    return this.chatUiSanitizer.getFullText();
   }
 
   private emitChat(text: string): void {
@@ -81,43 +119,65 @@ export class ChatStreamRouter {
     this.cb.onChatDelta(text);
   }
 
-  private enterOpenUi(initialPayload: string): void {
-    if (!this.hasOpenUiUpdate) {
-      this.hasOpenUiUpdate = true;
+  private enterPageOpenUi(initialPayload: string): void {
+    if (!this.hasPageOpenUiUpdate) {
+      this.hasPageOpenUiUpdate = true;
       this.cb.onOpenUiStart();
     }
-    this.mode = "openui";
+    this.mode = "page_openui";
     this.pending = initialPayload;
   }
 
-  private emitOpenUi(raw: string): void {
+  private enterChatOpenUi(initialPayload: string): void {
+    if (!this.hasChatOpenUi) {
+      this.hasChatOpenUi = true;
+      this.cb.onChatOpenUiStart?.();
+    }
+    this.mode = "chat_openui";
+    this.pending = initialPayload;
+  }
+
+  private emitPageOpenUi(raw: string): void {
     if (!raw) return;
-    const cleaned = this.sanitizer.push(raw);
+    const cleaned = this.pageSanitizer.push(raw);
     if (cleaned) {
       this.cb.onOpenUiDelta(cleaned);
+    }
+  }
+
+  private emitChatOpenUi(raw: string): void {
+    if (!raw) return;
+    const cleaned = this.chatUiSanitizer.push(raw);
+    if (cleaned) {
+      this.cb.onChatOpenUiDelta?.(cleaned);
     }
   }
 
   private drain(isFinal: boolean): void {
     while (this.pending.length > 0 || isFinal) {
       if (this.mode === "chat") {
-        // 1. Check for explicit OPENUI_UPDATE_START marker
-        const startIdx = this.pending.indexOf(OPENUI_UPDATE_START);
-        if (startIdx !== -1) {
-          const before = this.pending.slice(0, startIdx).replace(/\s+$/, "");
+        // 1. Check for explicit page-update or inline-chat-UI start markers
+        const marker = findNextStartMarker(this.pending);
+        if (marker) {
+          const before = this.pending.slice(0, marker.index).replace(/\s+$/, "");
           const after = this.pending
-            .slice(startIdx + OPENUI_UPDATE_START.length)
+            .slice(marker.index + marker.length)
             .replace(/^\r?\n/, "");
           if (before) this.emitChat(before);
-          this.enterOpenUi(after);
+          if (marker.kind === "page") {
+            this.enterPageOpenUi(after);
+          } else {
+            this.enterChatOpenUi(after);
+          }
           continue;
         }
 
-        // 2. Safety-net: before any chat prose is emitted, detect accidental raw OpenUI Lang
-        if (!this.emittedAnyChat) {
+        // 2. Safety-net: before any chat prose or UI is emitted, detect accidental raw OpenUI Lang
+        //    and render it inline inside the chat bubble rather than silently overwriting the active page.
+        if (!this.emittedAnyChat && !this.hasPageOpenUiUpdate && !this.hasChatOpenUi) {
           const trimmed = this.pending.trimStart();
           if (looksLikeRawOpenUiStart(trimmed)) {
-            this.enterOpenUi(trimmed);
+            this.enterChatOpenUi(trimmed);
             continue;
           }
           if (!isFinal && couldStillBeRawOpenUiPrefix(trimmed)) {
@@ -133,11 +193,21 @@ export class ChatStreamRouter {
           return;
         }
 
-        // 3. Emit safe prefix while holding back any potential partial start marker (and preceding newline)
-        let overlap = longestPrefixOverlap(this.pending, OPENUI_UPDATE_START);
-        if (overlap > 0 && this.pending.length > overlap && this.pending[this.pending.length - overlap - 1] === "\n") {
+        // 3. Hold back any potential partial start marker (and preceding newline)
+        let overlap = Math.max(
+          longestPrefixOverlap(this.pending, OPENUI_UPDATE_START),
+          longestPrefixOverlap(this.pending, CHAT_OPENUI_START),
+        );
+        if (
+          overlap > 0 &&
+          this.pending.length > overlap &&
+          this.pending[this.pending.length - overlap - 1] === "\n"
+        ) {
           overlap += 1;
-          if (this.pending.length > overlap && this.pending[this.pending.length - overlap - 1] === "\r") {
+          if (
+            this.pending.length > overlap &&
+            this.pending[this.pending.length - overlap - 1] === "\r"
+          ) {
             overlap += 1;
           }
         }
@@ -149,48 +219,89 @@ export class ChatStreamRouter {
         return;
       }
 
-      if (this.mode === "openui") {
+      if (this.mode === "page_openui") {
         const endIdx = this.pending.indexOf(OPENUI_UPDATE_END);
         if (endIdx !== -1) {
           const openUiPart = this.pending.slice(0, endIdx).replace(/\r?\n$/, "");
           const after = this.pending
             .slice(endIdx + OPENUI_UPDATE_END.length)
             .replace(/^\r?\n/, "");
-          this.emitOpenUi(openUiPart);
-          const flushed = this.sanitizer.flush();
+          this.emitPageOpenUi(openUiPart);
+          const flushed = this.pageSanitizer.flush();
           if (flushed) this.cb.onOpenUiDelta(flushed);
-          this.mode = "after_openui";
-          this.pending = after;
+          this.mode = "chat";
+          this.pending = after.trimStart()
+            ? (this.chatText ? "\n" : "") + after.trimStart()
+            : "";
           continue;
         }
 
         if (isFinal) {
           if (this.pending) {
-            this.emitOpenUi(this.pending);
+            this.emitPageOpenUi(this.pending);
             this.pending = "";
           }
-          const flushed = this.sanitizer.flush();
+          const flushed = this.pageSanitizer.flush();
           if (flushed) this.cb.onOpenUiDelta(flushed);
           return;
         }
 
         let overlap = longestPrefixOverlap(this.pending, OPENUI_UPDATE_END);
-        if (overlap > 0 && this.pending.length > overlap && this.pending[this.pending.length - overlap - 1] === "\n") {
+        if (
+          overlap > 0 &&
+          this.pending.length > overlap &&
+          this.pending[this.pending.length - overlap - 1] === "\n"
+        ) {
           overlap += 1;
         }
         const safeLen = this.pending.length - overlap;
         if (safeLen > 0) {
-          this.emitOpenUi(this.pending.slice(0, safeLen));
+          this.emitPageOpenUi(this.pending.slice(0, safeLen));
           this.pending = this.pending.slice(safeLen);
         }
         return;
       }
 
-      // mode === "after_openui"
-      if (this.pending.trim()) {
-        this.emitChat((this.chatText ? "\n" : "") + this.pending.trimStart());
+      // mode === "chat_openui"
+      const endIdx = this.pending.indexOf(CHAT_OPENUI_END);
+      if (endIdx !== -1) {
+        const openUiPart = this.pending.slice(0, endIdx).replace(/\r?\n$/, "");
+        const after = this.pending
+          .slice(endIdx + CHAT_OPENUI_END.length)
+          .replace(/^\r?\n/, "");
+        this.emitChatOpenUi(openUiPart);
+        const flushed = this.chatUiSanitizer.flush();
+        if (flushed) this.cb.onChatOpenUiDelta?.(flushed);
+        this.mode = "chat";
+        this.pending = after.trimStart()
+          ? (this.chatText ? "\n" : "") + after.trimStart()
+          : "";
+        continue;
       }
-      this.pending = "";
+
+      if (isFinal) {
+        if (this.pending) {
+          this.emitChatOpenUi(this.pending);
+          this.pending = "";
+        }
+        const flushed = this.chatUiSanitizer.flush();
+        if (flushed) this.cb.onChatOpenUiDelta?.(flushed);
+        return;
+      }
+
+      let overlap = longestPrefixOverlap(this.pending, CHAT_OPENUI_END);
+      if (
+        overlap > 0 &&
+        this.pending.length > overlap &&
+        this.pending[this.pending.length - overlap - 1] === "\n"
+      ) {
+        overlap += 1;
+      }
+      const safeLen = this.pending.length - overlap;
+      if (safeLen > 0) {
+        this.emitChatOpenUi(this.pending.slice(0, safeLen));
+        this.pending = this.pending.slice(safeLen);
+      }
       return;
     }
   }

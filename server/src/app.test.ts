@@ -34,6 +34,17 @@ function createFakeDriver(): AgentDriver & { cancelSpy: ReturnType<typeof vi.fn>
         onDelta(reply);
         return { content: reply };
       }
+      if (req.userMessage.includes("aanraden")) {
+        const reply = [
+          "Kort advies:",
+          "<<<CHAT_OPENUI>>>",
+          'root = Page("Advies", "", [], [c1])',
+          'c1 = Callout("info", "Tip", "Laat de hoofdpagina ongemoeid.")',
+          "<<<END_CHAT_OPENUI>>>",
+        ].join("\n");
+        onDelta(reply);
+        return { content: reply };
+      }
       const reply = `Reply to: ${req.userMessage} (${req.references.length} refs)`;
       onDelta(reply);
       return { content: reply };
@@ -150,6 +161,31 @@ describe("Hono HTTP & SSE API", () => {
     );
     expect(editReply.content).toBe("Translated the view to English.");
     expect(editReply.content).not.toContain("root = Page");
+
+    // 3c. Chat question returning <<<CHAT_OPENUI>>> renders inline in chat without modifying active node
+    const inlineUiChatRes = await app.request("/api/sessions/sess_test/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        activeNodeId: "root",
+        message: "wat zou je aanraden?",
+        references: [],
+      }),
+    });
+    expect(inlineUiChatRes.status).toBe(201);
+    const inlineUiBody = await inlineUiChatRes.json();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const afterInlineState = await (await app.request("/api/sessions/sess_test")).json();
+    // Active page remains untouched
+    expect(afterInlineState.nodes.root.openUiSource).toBe(
+      'root = Page("English View", "Updated from chat", [], [])',
+    );
+    const inlineReply = afterInlineState.messages.find(
+      (m: any) => m.id === inlineUiBody.assistantMessage.id,
+    );
+    expect(inlineReply.content).toBe("Kort advies:");
+    expect(inlineReply.openUiSource).toContain('Callout("info", "Tip"');
 
     // 4. Add a second independent root item to the exploration tree
     const addRootRes = await app.request("/api/sessions/sess_test/roots", {

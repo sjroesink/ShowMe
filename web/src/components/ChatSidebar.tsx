@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Renderer, type ActionEvent } from "@openuidev/react-lang";
 import {
   GitBranchPlus,
   Loader2,
@@ -11,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { InlineRichText } from "../openui/InlineRichText";
+import { showMeReactLibrary } from "../openui/library";
 import { useShowMeStore } from "../store/session-store";
 
 const SECONDARY_BUTTON =
@@ -18,6 +20,7 @@ const SECONDARY_BUTTON =
 
 export function ChatSidebar() {
   const session = useShowMeStore((s) => s.session);
+  const activeNodeId = useShowMeStore((s) => s.activeNodeId);
   const mobilePane = useShowMeStore((s) => s.mobilePane);
   const draftReferences = useShowMeStore((s) => s.draftReferences);
   const pendingApprovals = useShowMeStore((s) => s.pendingApprovals);
@@ -29,12 +32,33 @@ export function ChatSidebar() {
   const retryChat = useShowMeStore((s) => s.retryChat);
   const resolveApproval = useShowMeStore((s) => s.resolveApproval);
   const selectNode = useShowMeStore((s) => s.selectNode);
+  const triggerDrilldown = useShowMeStore((s) => s.triggerDrilldown);
 
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const messages = session?.messages ?? [];
+
+  const handleOpenUiAction = (event: ActionEvent) => {
+    if (event.type === "explore_drilldown") {
+      const p = event.params ?? {};
+      const triggerKey = String(p.triggerKey ?? p.title ?? "subtopic");
+      const title = String(p.title ?? triggerKey);
+      const focusHint = typeof p.focusHint === "string" ? p.focusHint : undefined;
+      const filePaths = Array.isArray(p.filePaths)
+        ? p.filePaths.filter((x): x is string => typeof x === "string")
+        : undefined;
+
+      void triggerDrilldown({
+        parentNodeId: activeNodeId,
+        triggerKey,
+        title,
+        focusHint,
+        filePaths,
+      });
+    }
+  };
 
   useEffect(() => {
     if (chatFocusNonce > 0) {
@@ -118,15 +142,27 @@ export function ChatSidebar() {
               </div>
             )}
 
-            <div className="whitespace-pre-wrap break-words">
-              {msg.content ? (
-                <InlineRichText text={msg.content} />
-              ) : msg.status === "streaming" ? (
-                <span className="text-fg-muted">Thinking...</span>
-              ) : (
-                ""
-              )}
-            </div>
+            {(msg.content || (msg.status === "streaming" && !msg.openUiSource?.trim())) && (
+              <div className="whitespace-pre-wrap break-words">
+                {msg.content ? (
+                  <InlineRichText text={msg.content} />
+                ) : (
+                  <span className="text-fg-muted">Thinking...</span>
+                )}
+              </div>
+            )}
+
+            {msg.openUiSource?.trim() && (
+              <div data-testid="chat-openui" className="showme-chat-openui pt-1">
+                <Renderer
+                  key={`chat-ui-${msg.id}`}
+                  library={showMeReactLibrary}
+                  response={msg.openUiSource}
+                  isStreaming={msg.status === "streaming"}
+                  onAction={handleOpenUiAction}
+                />
+              </div>
+            )}
 
             {msg.error && (
               <div className="flex items-center justify-between gap-2 rounded-md border border-bad/30 bg-bad-bg px-2.5 py-1.5 text-xs text-bad">

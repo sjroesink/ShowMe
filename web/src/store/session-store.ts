@@ -438,6 +438,19 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
           };
         }
 
+        case "chat.openui.delta": {
+          return {
+            session: {
+              ...session,
+              messages: session.messages.map((m) =>
+                m.id === event.messageId
+                  ? { ...m, openUiSource: (m.openUiSource ?? "") + event.delta }
+                  : m,
+              ),
+            },
+          };
+        }
+
         case "chat.status": {
           return {
             session: {
@@ -448,6 +461,10 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
                       ...m,
                       status: event.status,
                       content: event.content ?? m.content,
+                      openUiSource:
+                        event.openUiSource !== undefined
+                          ? event.openUiSource || undefined
+                          : m.openUiSource,
                       error: event.error,
                       suggestedBranch: event.suggestedBranch ?? m.suggestedBranch,
                     }
@@ -904,6 +921,7 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
       messageId,
       status: "streaming",
       content: "",
+      openUiSource: "",
     });
 
     const res = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/retry-chat`, {

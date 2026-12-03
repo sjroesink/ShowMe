@@ -239,7 +239,9 @@ export class ClaudeCliDriver implements AgentDriver {
       systemPrompt: buildChatSystemPrompt(allowApprovals),
       effort: "low",
       mode: "chat",
-      useRootResume: Boolean(this.rootSessionId),
+      // Start a clean chat process rather than resuming the OpenUI-only root session,
+      // so root's "output ONLY root = Page(...)" history never biases chat Q&A.
+      useRootResume: false,
       onDelta,
     });
 
