@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,17 +232,18 @@ export function formatCliHelp(): string {
     `ShowMe v${SHOWME_VERSION} — Interactive OpenUI Explainer & Reviewer`,
     "",
     "Usage:",
-    "  show-me                                   Resume most recent saved session (or open new-session view)",
-    "  show-me <github-pr-url> [prompt] [opts]   Explore PR (auto-resumes existing session unless --new)",
-    "  show-me <https-url> [prompt] [opts]       Explore a public https:// web page",
-    "  show-me <local-path> [prompt] [opts]      Explore local file or directory",
-    '  show-me "<freeform prompt>" [opts]        Explore a technical question',
-    "  show-me --serve [--host 0.0.0.0]          Run HTTP server for browser/userscript or container hosting",
-    "  show-me --install-protocol                Register Windows showme:// protocol handler (HKCU, no admin)",
-    "  show-me --uninstall-protocol              Remove Windows showme:// protocol handler",
-    "  show-me --list                            List saved sessions",
-    "  show-me --resume <id|name> [opts]         Resume a specific saved session",
-    "  show-me --rename <id|name> <new-name>     Rename a saved session",
+    "  showme                                   Resume most recent saved session (or open new-session view)",
+    "  showme <github-pr-url> [prompt] [opts]   Explore PR (auto-resumes existing session unless --new)",
+    "  showme <https-url> [prompt] [opts]       Explore a public https:// web page",
+    "  showme <local-path> [prompt] [opts]      Explore local file or directory",
+    '  showme "<freeform prompt>" [opts]        Explore a technical question',
+    "  showme --serve [--host 0.0.0.0]          Run HTTP server for browser/userscript or container hosting",
+    "  showme --install-protocol                Register Windows showme:// protocol handler (HKCU, no admin)",
+    "  showme --uninstall-protocol              Remove Windows showme:// protocol handler",
+    "  showme --list                            List saved sessions",
+    "  showme --resume <id|name> [opts]         Resume a specific saved session",
+    "  showme --rename <id|name> <new-name>     Rename a saved session",
+    "  (alias: show-me)",
     "",
     "Options:",
     "  --agent, -a <claude|codex>  Select local CLI agent driver (env: SHOWME_AGENT)",
@@ -632,9 +634,21 @@ async function main(): Promise<void> {
   }
 }
 
-const isMain =
+function resolveRealPathForCompare(p: string): string {
+  try {
+    const real = fs.realpathSync(p);
+    return process.platform === "win32" ? real.toLowerCase() : real;
+  } catch {
+    const resolved = path.resolve(p);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+}
+
+const isMain = Boolean(
   process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+    resolveRealPathForCompare(process.argv[1]) ===
+      resolveRealPathForCompare(fileURLToPath(import.meta.url)),
+);
 
 if (isMain) {
   void main();

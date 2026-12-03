@@ -26,42 +26,43 @@ Interactive, streaming **OpenUI** explorer for understanding and reviewing GitHu
 
 ```bash
 npm install
-npm run build
+npm run install:cli
 ```
 
-Optionally link the `show-me` binary globally on your machine:
+`npm run install:cli` builds all workspaces and registers both `showme` and `show-me` into a directory already on your `PATH` (`%APPDATA%\npm` on Windows, `~/.local/bin` on macOS/Linux — works cleanly with NVM and requires no admin rights). To remove the commands later, run `npm run uninstall:cli`.
 
-```bash
-npm link
-```
+If you prefer not to register a global command, build locally with `npm run build` and run `node server/dist/cli.js ...`.
 
 ## CLI Usage
 
 ```bash
 # Resume the most recent saved session (or open the browser start view)
-show-me
+showme
 
 # Review a GitHub Pull Request (auto-resumes existing session for this PR unless --new)
-node server/dist/cli.js https://github.com/owner/repo/pull/6443
-show-me https://github.com/owner/repo/pull/6443 -n demo-pr-6443
-show-me https://github.com/owner/repo/pull/6443 --new --agent codex
+showme https://github.com/owner/repo/pull/6443
+showme https://github.com/owner/repo/pull/6443 -n demo-pr-6443
+showme https://github.com/owner/repo/pull/6443 --new --agent codex
+
+# Explore any public https:// web page
+showme https://news.ycombinator.com
 
 # Explore a local folder or file with a focus prompt
-show-me ./src/auth "Explain the token refresh flow"
+showme ./src/auth "Explain the token refresh flow"
 
 # Ask a freeform conceptual question
-show-me "Explain OAuth 2.0 PKCE step by step"
+showme "Explain OAuth 2.0 PKCE step by step"
 
 # Manage saved sessions from the terminal
-show-me --list
-show-me --resume demo-pr-6443
-show-me --rename sess_abc123 demo-pr-6443
+showme --list
+showme --resume demo-pr-6443
+showme --rename sess_abc123 demo-pr-6443
 
 # Start server without automatically opening a browser tab
-show-me ./shared/src --no-open
+showme ./shared/src --no-open
 
 # Run background local server for browser/userscript launches (default port 4173)
-show-me --serve
+showme --serve
 ```
 
 ## GitHub PR Browser Button (Greasemonkey / Tampermonkey / Violentmonkey)

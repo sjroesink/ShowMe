@@ -5,6 +5,7 @@
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
+    "showme": "./dist/cli.js",
     "show-me": "./dist/cli.js"
   },
   "scripts": {
