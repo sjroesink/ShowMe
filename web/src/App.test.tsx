@@ -720,4 +720,59 @@ describe("ShowMe 3-pane App (Tree, OpenUI, Chat & Block References)", () => {
       );
     });
   });
+
+  it("lets the user browse and restore previous UI snapshots via NodeSnapshotBar", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const session = buildFixtureSession();
+    session.nodes.root!.snapshots = [
+      {
+        id: "snap_v1",
+        label: "Initial view",
+        openUiSource: 'root = Page("PR #6443: Original", "Version one body.", [], [])',
+        createdAt: "2026-12-03T10:00:00.000Z",
+      },
+      {
+        id: "snap_v2",
+        label: "Chat edit: maak het korter",
+        openUiSource: 'root = Page("PR #6443: Short", "Version two concise body.", [], [])',
+        createdAt: "2026-12-03T10:05:00.000Z",
+      },
+    ];
+    session.nodes.root!.activeSnapshotId = "snap_v2";
+    session.nodes.root!.openUiSource = session.nodes.root!.snapshots[1]!.openUiSource;
+
+    useShowMeStore.getState().setSessionSnapshot(session);
+    render(<App autoConnect={false} />);
+
+    const bar = screen.getByTestId("snapshot-bar");
+    expect(within(bar).getByText("v2/2")).toBeInTheDocument();
+    expect(screen.getByText("Version two concise body.")).toBeInTheDocument();
+
+    // Step back to v1
+    fireEvent.click(within(bar).getByRole("button", { name: "Previous version" }));
+    await waitFor(() => {
+      expect(calls).toContainEqual({
+        url: `/api/sessions/${session.id}/restore-snapshot`,
+        body: { nodeId: "root", snapshotId: "snap_v1" },
+      });
+    });
+    expect(screen.getByText("Version one body.")).toBeInTheDocument();
+    expect(within(bar).getByText("v1/2")).toBeInTheDocument();
+
+    // Jump back to latest (v2)
+    fireEvent.click(within(bar).getByRole("button", { name: /Back to latest/i }));
+    await waitFor(() => {
+      expect(calls).toContainEqual({
+        url: `/api/sessions/${session.id}/restore-snapshot`,
+        body: { nodeId: "root", snapshotId: "snap_v2" },
+      });
+    });
+    expect(screen.getByText("Version two concise body.")).toBeInTheDocument();
+  });
 });

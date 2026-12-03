@@ -16,6 +16,7 @@ import {
 import { ChatSidebar } from "./components/ChatSidebar";
 import { ExplorationTree } from "./components/ExplorationTree";
 import { HeaderBreadcrumbs } from "./components/HeaderBreadcrumbs";
+import { NodeSnapshotBar } from "./components/NodeSnapshotBar";
 import { NewSessionForm } from "./components/SessionSwitcher";
 import { showMeReactLibrary } from "./openui/library";
 import {
@@ -399,20 +400,23 @@ export function App({ autoConnect = true }: AppProps) {
                   )}
 
                 {activeNode.openUiSource.trim() && (
-                  <div data-testid="openui-stage" className="showme-article space-y-6">
+                  <div data-testid="openui-stage" className="space-y-6">
+                    <NodeSnapshotBar node={activeNode} />
                     {activeNode.status === "streaming" && (
                       <div className="inline-flex items-center gap-2 rounded-full border border-line bg-chip px-3.5 py-1 text-xs text-fg-muted">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         <span>Streaming live OpenUI...</span>
                       </div>
                     )}
-                    <Renderer
-                      key={activeNode.id}
-                      library={showMeReactLibrary}
-                      response={activeNode.openUiSource}
-                      isStreaming={activeNode.status === "streaming"}
-                      onAction={handleOpenUiAction}
-                    />
+                    <div className="showme-article">
+                      <Renderer
+                        key={`${activeNode.id}:${activeNode.activeSnapshotId ?? "live"}`}
+                        library={showMeReactLibrary}
+                        response={activeNode.openUiSource}
+                        isStreaming={activeNode.status === "streaming"}
+                        onAction={handleOpenUiAction}
+                      />
+                    </div>
                   </div>
                 )}
               </>

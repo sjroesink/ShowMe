@@ -13,6 +13,7 @@ import {
   PromoteChatRequestSchema,
   RenameSessionRequestSchema,
   ResolveApprovalRequestSchema,
+  RestoreSnapshotRequestSchema,
   RetryChatRequestSchema,
   RetryNodeRequestSchema,
   SHOWME_VERSION,
@@ -454,6 +455,25 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
       return c.json(result, 200);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post("/api/sessions/:id/restore-snapshot", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) return c.json({ error: "Session not found" }, 404);
+
+    const parsed = RestoreSnapshotRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid restore-snapshot request", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = session.restoreSnapshot(parsed.data.nodeId, parsed.data.snapshotId);
+      return c.json(result, 200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = /streaming/i.test(msg) ? 409 : 404;
+      return c.json({ error: msg }, status);
     }
   });
 

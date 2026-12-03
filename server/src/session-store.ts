@@ -9,6 +9,7 @@ import type {
   CreateSessionRequest,
   DrilldownRequest,
   ExplorationNode,
+  NodeSnapshot,
   PromoteChatRequest,
   ServerEvent,
   SessionState,
@@ -31,6 +32,16 @@ import {
 } from "./storage/index.js";
 
 type Subscriber = (event: ServerEvent) => void;
+
+const MAX_NODE_SNAPSHOTS = 25;
+
+function summarizeSnapshotLabel(prefix: string, rawText?: string): string {
+  const cleaned = (rawText ?? "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return prefix;
+  const max = 48;
+  const truncated = cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
+  return `${prefix}: ${truncated}`;
+}
 
 export function nextSessionId(prefix = "sess"): string {
   return `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
@@ -484,6 +495,10 @@ export class ShowMeSession {
       return { node: structuredClone(node) };
     }
 
+    if (node.openUiSource.trim()) {
+      this.recordNodeSnapshot(node, node.openUiSource, "Previous view");
+    }
+
     const now = new Date().toISOString();
     node.openUiSource = "";
     node.error = undefined;
@@ -606,6 +621,70 @@ export class ShowMeSession {
     );
 
     return { assistantMessage: structuredClone(targetMsg) };
+  }
+
+  restoreSnapshot(nodeId: string, snapshotId: string): { node: ExplorationNode } {
+    const node = this.state.nodes[nodeId];
+    if (!node) {
+      throw new Error(`Node '${nodeId}' not found.`);
+    }
+    if (node.status === "streaming") {
+      throw new Error("Cannot restore a snapshot while the view is streaming.");
+    }
+    const snap = (node.snapshots ?? []).find((s) => s.id === snapshotId);
+    if (!snap) {
+      throw new Error(`Snapshot '${snapshotId}' not found on node '${nodeId}'.`);
+    }
+
+    node.openUiSource = snap.openUiSource;
+    node.activeSnapshotId = snap.id;
+    node.status = "ready";
+    node.error = undefined;
+    node.updatedAt = new Date().toISOString();
+
+    this.emit({
+      type: "node.status",
+      nodeId: node.id,
+      status: "ready",
+      openUiSource: node.openUiSource,
+      snapshots: structuredClone(node.snapshots),
+      activeSnapshotId: node.activeSnapshotId,
+    });
+    void this.persist();
+    return { node: structuredClone(node) };
+  }
+
+  private recordNodeSnapshot(
+    node: ExplorationNode,
+    openUiSource: string,
+    label: string,
+  ): NodeSnapshot | undefined {
+    const trimmed = openUiSource.trim();
+    if (!trimmed) return undefined;
+
+    const existing = node.snapshots ?? [];
+    const active = node.activeSnapshotId
+      ? existing.find((s) => s.id === node.activeSnapshotId)
+      : undefined;
+    if (active && active.openUiSource.trim() === trimmed) {
+      return active;
+    }
+    const last = existing[existing.length - 1];
+    if (last && last.openUiSource.trim() === trimmed) {
+      node.activeSnapshotId = last.id;
+      return last;
+    }
+
+    const snap: NodeSnapshot = {
+      id: nextSessionId("snap"),
+      openUiSource,
+      label,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...existing, snap];
+    node.snapshots = next.length > MAX_NODE_SNAPSHOTS ? next.slice(-MAX_NODE_SNAPSHOTS) : next;
+    node.activeSnapshotId = snap.id;
+    return snap;
   }
 
   private isHydratedOnlyLoader(): boolean {
@@ -859,11 +938,18 @@ export class ShowMeSession {
       rootNode.openUiSource = res.openUiSource;
       rootNode.status = "ready";
       rootNode.updatedAt = new Date().toISOString();
+      this.recordNodeSnapshot(
+        rootNode,
+        rootNode.openUiSource,
+        (rootNode.snapshots?.length ?? 0) === 0 ? "Initial view" : "Regenerated view",
+      );
       this.emit({
         type: "node.status",
         nodeId: rootNode.id,
         status: "ready",
         openUiSource: rootNode.openUiSource,
+        snapshots: structuredClone(rootNode.snapshots),
+        activeSnapshotId: rootNode.activeSnapshotId,
       });
       await this.persist();
     } catch (err) {
@@ -934,11 +1020,18 @@ export class ShowMeSession {
       node.openUiSource = res.openUiSource;
       node.status = "ready";
       node.updatedAt = new Date().toISOString();
+      this.recordNodeSnapshot(
+        node,
+        node.openUiSource,
+        (node.snapshots?.length ?? 0) === 0 ? "Initial view" : "Regenerated view",
+      );
       this.emit({
         type: "node.status",
         nodeId: node.id,
         status: "ready",
         openUiSource: node.openUiSource,
+        snapshots: structuredClone(node.snapshots),
+        activeSnapshotId: node.activeSnapshotId,
       });
       await this.persist();
     } catch (err) {
@@ -987,6 +1080,9 @@ export class ShowMeSession {
       onOpenUiStart: () => {
         if (!activeNode) return;
         updatingActiveNode = true;
+        if (previousNodeSource.trim() && (activeNode.snapshots?.length ?? 0) === 0) {
+          this.recordNodeSnapshot(activeNode, previousNodeSource, "Initial view");
+        }
         activeNode.openUiSource = "";
         activeNode.status = "streaming";
         activeNode.error = undefined;
@@ -996,6 +1092,8 @@ export class ShowMeSession {
           nodeId: activeNode.id,
           status: "streaming",
           openUiSource: "",
+          snapshots: structuredClone(activeNode.snapshots),
+          activeSnapshotId: activeNode.activeSnapshotId,
         });
       },
       onOpenUiDelta: (delta) => {
@@ -1046,14 +1144,24 @@ export class ShowMeSession {
       router.flush();
 
       if (updatingActiveNode && activeNode) {
-        activeNode.openUiSource = router.getOpenUiText().trim() || previousNodeSource;
+        const nextSource = router.getOpenUiText().trim() || previousNodeSource;
+        activeNode.openUiSource = nextSource;
         activeNode.status = "ready";
         activeNode.updatedAt = new Date().toISOString();
+        if (nextSource.trim() && nextSource !== previousNodeSource) {
+          this.recordNodeSnapshot(
+            activeNode,
+            nextSource,
+            summarizeSnapshotLabel("Chat edit", req.message),
+          );
+        }
         this.emit({
           type: "node.status",
           nodeId: activeNode.id,
           status: "ready",
           openUiSource: activeNode.openUiSource,
+          snapshots: structuredClone(activeNode.snapshots),
+          activeSnapshotId: activeNode.activeSnapshotId,
         });
       }
 

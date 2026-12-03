@@ -76,6 +76,14 @@ export const SourceMetadataSchema = z.discriminatedUnion("kind", [
 ]);
 export type SourceMetadata = z.infer<typeof SourceMetadataSchema>;
 
+export const NodeSnapshotSchema = z.object({
+  id: z.string().min(1),
+  openUiSource: z.string(),
+  label: z.string().min(1),
+  createdAt: z.string(),
+});
+export type NodeSnapshot = z.infer<typeof NodeSnapshotSchema>;
+
 export const ExplorationNodeSchema = z.object({
   id: z.string().min(1),
   parentId: z.string().min(1).nullable(),
@@ -84,6 +92,8 @@ export const ExplorationNodeSchema = z.object({
   title: z.string().min(1),
   prompt: z.string(),
   openUiSource: z.string(),
+  snapshots: z.array(NodeSnapshotSchema).optional(),
+  activeSnapshotId: z.string().min(1).optional(),
   status: NodeStatusSchema,
   error: z.string().optional(),
   source: SourceMetadataSchema.optional(),
@@ -244,6 +254,12 @@ export const ResolveApprovalRequestSchema = z.object({
 });
 export type ResolveApprovalRequest = z.infer<typeof ResolveApprovalRequestSchema>;
 
+export const RestoreSnapshotRequestSchema = z.object({
+  nodeId: z.string().min(1),
+  snapshotId: z.string().min(1),
+});
+export type RestoreSnapshotRequest = z.infer<typeof RestoreSnapshotRequestSchema>;
+
 export const ServerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session.snapshot"),
@@ -287,6 +303,8 @@ export const ServerEventSchema = z.discriminatedUnion("type", [
     status: NodeStatusSchema,
     error: z.string().optional(),
     openUiSource: z.string().optional(),
+    snapshots: z.array(NodeSnapshotSchema).optional(),
+    activeSnapshotId: z.string().min(1).optional(),
   }),
   z.object({
     type: z.literal("chat.created"),

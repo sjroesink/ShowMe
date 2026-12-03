@@ -189,6 +189,7 @@ export interface ShowMeStore {
   promoteChat: (messageId: string) => Promise<void>;
   retryNode: (nodeId: string) => Promise<void>;
   retryChat: (messageId: string) => Promise<void>;
+  restoreSnapshot: (nodeId: string, snapshotId: string) => Promise<void>;
   resolveApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   cancelRequest: (requestId: string) => Promise<void>;
   reset: () => void;
@@ -407,6 +408,8 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
                   error: event.error,
                   ...(clearingErrors ? { sourceError: undefined } : {}),
                   openUiSource: event.openUiSource ?? target.openUiSource,
+                  snapshots: event.snapshots ?? target.snapshots,
+                  activeSnapshotId: event.activeSnapshotId ?? target.activeSnapshotId,
                 },
               },
             },
@@ -938,6 +941,29 @@ export const useShowMeStore = create<ShowMeStore>((set, get) => ({
         error: body.error ?? "Retry failed.",
       });
     }
+  },
+
+  async restoreSnapshot(nodeId, snapshotId) {
+    const session = get().session;
+    if (!session) return;
+    const target = session.nodes[nodeId];
+    const snap = target?.snapshots?.find((s) => s.id === snapshotId);
+    if (!target || !snap || target.status === "streaming") return;
+
+    get().applyEvent({
+      type: "node.status",
+      nodeId,
+      status: "ready",
+      openUiSource: snap.openUiSource,
+      snapshots: target.snapshots,
+      activeSnapshotId: snap.id,
+    });
+
+    await fetch(`/api/sessions/${encodeURIComponent(session.id)}/restore-snapshot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId, snapshotId }),
+    });
   },
 
   async resolveApproval(approvalId, decision) {

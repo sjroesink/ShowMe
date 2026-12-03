@@ -156,6 +156,35 @@ describe("Hono HTTP & SSE API", () => {
     expect(updatedState.nodes.root.openUiSource).toBe(
       'root = Page("English View", "Updated from chat", [], [])',
     );
+    expect(updatedState.nodes.root.snapshots).toHaveLength(2);
+    expect(updatedState.nodes.root.snapshots[0].label).toBe("Initial view");
+    expect(updatedState.nodes.root.snapshots[1].label).toBe("Chat edit: make it english");
+    expect(updatedState.nodes.root.activeSnapshotId).toBe(updatedState.nodes.root.snapshots[1].id);
+
+    // 3b-ii. Restore previous UI snapshot non-destructively, then step forward to latest
+    const snap1Id = updatedState.nodes.root.snapshots[0].id as string;
+    const snap2Id = updatedState.nodes.root.snapshots[1].id as string;
+    const restorePrevRes = await app.request("/api/sessions/sess_test/restore-snapshot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: "root", snapshotId: snap1Id }),
+    });
+    expect(restorePrevRes.status).toBe(200);
+    const restoredPrev = await restorePrevRes.json();
+    expect(restoredPrev.node.openUiSource).toContain('Page("Explain OAuth"');
+    expect(restoredPrev.node.activeSnapshotId).toBe(snap1Id);
+    expect(restoredPrev.node.snapshots).toHaveLength(2);
+
+    const restoreNextRes = await app.request("/api/sessions/sess_test/restore-snapshot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: "root", snapshotId: snap2Id }),
+    });
+    expect(restoreNextRes.status).toBe(200);
+    expect((await restoreNextRes.json()).node.openUiSource).toBe(
+      'root = Page("English View", "Updated from chat", [], [])',
+    );
+
     const editReply = updatedState.messages.find(
       (m: any) => m.id === editChatBody.assistantMessage.id,
     );
