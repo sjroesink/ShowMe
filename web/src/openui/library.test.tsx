@@ -116,17 +116,44 @@ describe("ShowMe OpenUI component library", () => {
     expect(container.querySelector("strong")?.textContent).toBe("confirm");
   });
 
-  it("renders safe https markdown links inside OpenUI text and captions", () => {
+  it("renders safe https markdown links inside OpenUI text and captions and supports diagram enlargement with zoom controls", async () => {
     const prog = [
-      'root = Page("ESO", "See [ESO API reference](https://external-secrets.io/latest/api/spec/).", [], [t1])',
-      't1 = Text("Ignore [bad](javascript:alert(1)).")',
+      'root = Page("ESO", "See [Wikipedia](https://en.wikipedia.org/wiki/Kubernetes_(software)).", [], [d1, t1])',
+      'd1 = Diagram("Secret Flow", "flowchart LR\\nA-->B", "Read [ESO API-referentie](https://external-secrets.io/latest/api/spec/)")',
+      't1 = Text("Ignore [bad](javascript:alert(1)).\\n\\n- Bullet one\\n- Bullet two")',
     ].join("\n");
 
-    render(<Renderer library={showMeReactLibrary} response={prog} isStreaming={false} />);
+    const { container } = render(
+      <Renderer library={showMeReactLibrary} response={prog} isStreaming={false} />,
+    );
 
-    const link = screen.getByRole("link", { name: "ESO API reference" });
-    expect(link).toHaveAttribute("href", "https://external-secrets.io/latest/api/spec/");
-    expect(link).toHaveAttribute("target", "_blank");
+    const wikiLink = screen.getByRole("link", { name: "Wikipedia" });
+    expect(wikiLink).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Kubernetes_(software)");
     expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
+    expect(container.querySelectorAll("ul li")).toHaveLength(2);
+
+    const captionLink = screen.getByRole("link", { name: "ESO API-referentie" });
+    expect(captionLink).toHaveAttribute("href", "https://external-secrets.io/latest/api/spec/");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mermaid-svg")).toBeInTheDocument();
+    });
+
+    // Open fullscreen diagram lightbox via Enlarge button
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge diagram" }));
+    const dialog = screen.getByTestId("diagram-lightbox");
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("125%");
+
+    // Zoom in and reset
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("150%");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+
+    // Close via Escape
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("diagram-lightbox")).not.toBeInTheDocument();
   });
 });

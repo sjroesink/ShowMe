@@ -31,10 +31,18 @@ import {
   TextPropsSchema,
 } from "@showme/shared";
 import { useShowMeStore } from "../store/session-store";
+import { ChatMarkdown } from "../components/ChatMarkdown";
 import { CodeDiffView, CodeSnippetView } from "./CodeViewer";
 import { CommentableBlock } from "./CommentableBlock";
 import { InlineRichText } from "./InlineRichText";
 import { MermaidDiagramView } from "./MermaidDiagram";
+
+const BLOCK_MARKDOWN_RE =
+  /(?:^|\n)\s*(?:```|#{1,6}\s+|[-*•]\s+|\d+\.\s+|>\s+|\|.+\|\s*\n\s*\|?\s*:?-{2,})/m;
+
+function hasBlockMarkdown(text?: string | null): boolean {
+  return Boolean(text && BLOCK_MARKDOWN_RE.test(text));
+}
 
 // Status colours are faint tints; "high" and "critical" share the danger tint and differ in weight.
 const RISK_STYLES: Record<string, string> = {
@@ -96,11 +104,16 @@ const TextComponent = defineComponent({
   name: "Text",
   description: "Displays a concise paragraph of explanatory prose.",
   props: TextPropsSchema,
-  component: ({ props }) => (
-    <p className="whitespace-pre-line leading-[1.74] text-fg">
-      <InlineRichText text={props.content} />
-    </p>
-  ),
+  component: ({ props }) =>
+    hasBlockMarkdown(props.content) ? (
+      <div className="leading-[1.74] text-fg">
+        <ChatMarkdown content={props.content} />
+      </div>
+    ) : (
+      <p className="whitespace-pre-line leading-[1.74] text-fg">
+        <InlineRichText text={props.content} />
+      </p>
+    ),
 });
 
 const MetricComponent = defineComponent({
@@ -236,9 +249,15 @@ const CalloutComponent = defineComponent({
               <div className="font-heading text-[0.96em] font-semibold leading-[1.35]">
                 <InlineRichText text={props.title} />
               </div>
-              <p className="text-[0.92em] leading-[1.7] opacity-90">
-                <InlineRichText text={props.body} />
-              </p>
+              {hasBlockMarkdown(props.body) ? (
+                <div className="text-[0.92em] leading-[1.7] opacity-90">
+                  <ChatMarkdown content={props.body} />
+                </div>
+              ) : (
+                <p className="text-[0.92em] leading-[1.7] opacity-90">
+                  <InlineRichText text={props.body} />
+                </p>
+              )}
             </div>
           </div>
         </div>

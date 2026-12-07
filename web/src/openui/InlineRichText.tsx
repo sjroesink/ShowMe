@@ -1,7 +1,7 @@
 import React from "react";
 
 const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+  /(`[^`\n]+`|\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
 
 export function InlineRichText({ text }: { text?: string | null }) {
   if (!text) return null;
