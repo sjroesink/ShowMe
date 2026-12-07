@@ -232,8 +232,18 @@ body {
   width: auto;
 }
 
-.showme-chat-openui pre {
+.showme-chat-openui pre,
+.showme-chat-code pre {
   padding: 0.65rem 0.75rem;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.showme-chat-code > div > div:first-child {
+  padding: 0.5rem 0.75rem;
+}
+
+.showme-chat-code .font-mono {
   font-size: 12px;
   line-height: 1.55;
 }

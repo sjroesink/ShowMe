@@ -72,17 +72,20 @@ function mermaidConfig(mode: ThemeMode) {
   };
 }
 
-export function MermaidDiagramView({
+export function MermaidDiagramCanvas({
   title,
   mermaidSource,
   caption,
+  isStreaming = false,
+  compact = false,
 }: {
   title: string;
   mermaidSource: string;
   caption?: string;
+  isStreaming?: boolean;
+  compact?: boolean;
 }) {
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const isStreaming = useIsStreaming();
   const mode = useThemeMode();
   const [svg, setSvg] = useState<string | null>(null);
   const [renderFailed, setRenderFailed] = useState(false);
@@ -123,13 +126,21 @@ export function MermaidDiagramView({
 
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-card">
-      <div className="flex items-center gap-2.5 border-b border-line-soft px-5 py-3.5 pr-12">
-        <GitBranch className="h-4 w-4 shrink-0 text-fg-muted" />
-        <span className="font-heading text-[15px] font-semibold text-fg-strong">
+      <div
+        className={`flex items-center gap-2 border-b border-line-soft ${
+          compact ? "px-3.5 py-2" : "gap-2.5 px-5 py-3.5 pr-12"
+        }`}
+      >
+        <GitBranch className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0 text-fg-muted`} />
+        <span
+          className={`font-heading font-semibold text-fg-strong ${
+            compact ? "text-xs" : "text-[15px]"
+          }`}
+        >
           <InlineRichText text={title} />
         </span>
       </div>
-      <div className="p-6 sm:p-7">
+      <div className={compact ? "p-3.5" : "p-6 sm:p-7"}>
         {svg ? (
           <div
             data-testid="mermaid-svg"
@@ -137,25 +148,49 @@ export function MermaidDiagramView({
             dangerouslySetInnerHTML={{ __html: svg }}
           />
         ) : (
-          <div data-testid="mermaid-fallback" className="space-y-3">
-            <div className="text-sm text-fg-muted">
+          <div data-testid="mermaid-fallback" className="space-y-2.5">
+            <div className={`${compact ? "text-xs" : "text-sm"} text-fg-muted`}>
               {isStreaming
                 ? "Streaming diagram..."
                 : renderFailed
                   ? "Showing Mermaid source (diagram syntax could not be rendered):"
                   : "Rendering diagram..."}
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-code p-4 font-mono text-[14px] leading-7 text-[color:var(--code-plain)]">
+            <pre
+              className={`overflow-x-auto rounded-lg bg-code font-mono text-[color:var(--code-plain)] ${
+                compact ? "p-3 text-xs leading-5" : "p-4 text-[14px] leading-7"
+              }`}
+            >
               <code>{mermaidSource}</code>
             </pre>
           </div>
         )}
         {caption && (
-          <p className="mt-4 text-[0.86em] leading-[1.65] text-fg-muted">
+          <p className={`${compact ? "mt-2.5 text-xs" : "mt-4 text-[0.86em]"} leading-[1.65] text-fg-muted`}>
             <InlineRichText text={caption} />
           </p>
         )}
       </div>
     </div>
+  );
+}
+
+export function MermaidDiagramView({
+  title,
+  mermaidSource,
+  caption,
+}: {
+  title: string;
+  mermaidSource: string;
+  caption?: string;
+}) {
+  const isStreaming = useIsStreaming();
+  return (
+    <MermaidDiagramCanvas
+      title={title}
+      mermaidSource={mermaidSource}
+      caption={caption}
+      isStreaming={isStreaming}
+    />
   );
 }

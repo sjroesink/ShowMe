@@ -11,9 +11,9 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { InlineRichText } from "../openui/InlineRichText";
 import { showMeReactLibrary } from "../openui/library";
 import { useShowMeStore } from "../store/session-store";
+import { ChatMarkdown } from "./ChatMarkdown";
 
 const SECONDARY_BUTTON =
   "inline-flex min-h-9 items-center gap-2 rounded-lg border border-line-strong px-3 py-1 text-[13px] font-medium text-fg-strong transition-colors hover:bg-chip cursor-pointer";
@@ -143,9 +143,12 @@ export function ChatSidebar() {
             )}
 
             {(msg.content || (msg.status === "streaming" && !msg.openUiSource?.trim())) && (
-              <div className="whitespace-pre-wrap break-words">
+              <div>
                 {msg.content ? (
-                  <InlineRichText text={msg.content} />
+                  <ChatMarkdown
+                    content={msg.content}
+                    isStreaming={msg.status === "streaming"}
+                  />
                 ) : (
                   <span className="text-fg-muted">Thinking...</span>
                 )}

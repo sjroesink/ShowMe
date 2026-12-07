@@ -1,6 +1,7 @@
 import React from "react";
 
-const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+const INLINE_TOKEN_RE =
+  /(`[^`\n]+`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
 
 export function InlineRichText({ text }: { text?: string | null }) {
   if (!text) return null;
@@ -16,6 +17,9 @@ export function InlineRichText({ text }: { text?: string | null }) {
       parts.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
+    const linkLabel = match[2];
+    const linkHref = match[3];
+
     if (token.startsWith("`") && token.endsWith("`")) {
       parts.push(
         <code
@@ -24,6 +28,18 @@ export function InlineRichText({ text }: { text?: string | null }) {
         >
           {token.slice(1, -1)}
         </code>,
+      );
+    } else if (linkLabel && linkHref) {
+      parts.push(
+        <a
+          key={key++}
+          href={linkHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="break-words underline decoration-line-strong underline-offset-2 transition-colors hover:text-fg-strong"
+        >
+          <InlineRichText text={linkLabel} />
+        </a>,
       );
     } else if (token.startsWith("**") && token.endsWith("**")) {
       parts.push(

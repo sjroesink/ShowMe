@@ -115,4 +115,18 @@ describe("ShowMe OpenUI component library", () => {
     expect(container.textContent).not.toContain("`");
     expect(container.querySelector("strong")?.textContent).toBe("confirm");
   });
+
+  it("renders safe https markdown links inside OpenUI text and captions", () => {
+    const prog = [
+      'root = Page("ESO", "See [ESO API reference](https://external-secrets.io/latest/api/spec/).", [], [t1])',
+      't1 = Text("Ignore [bad](javascript:alert(1)).")',
+    ].join("\n");
+
+    render(<Renderer library={showMeReactLibrary} response={prog} isStreaming={false} />);
+
+    const link = screen.getByRole("link", { name: "ESO API reference" });
+    expect(link).toHaveAttribute("href", "https://external-secrets.io/latest/api/spec/");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
+  });
 });
