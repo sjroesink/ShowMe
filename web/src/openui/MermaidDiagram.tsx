@@ -73,7 +73,7 @@ function mermaidConfig(mode: ThemeMode) {
   };
 }
 
-const MIN_ZOOM = 0.5;
+const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
 
@@ -81,16 +81,25 @@ function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
 }
 
-function parseSvgIntrinsicWidth(svgMarkup: string): number | null {
-  const viewBoxMatch = svgMarkup.match(/viewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
+function parseSvgIntrinsicSize(svgMarkup: string): { width: number; height: number } | null {
+  const viewBoxMatch = svgMarkup.match(
+    /viewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i,
+  );
   if (viewBoxMatch) {
-    const w = Number(viewBoxMatch[1]);
-    if (Number.isFinite(w) && w > 0) return w;
+    const width = Number(viewBoxMatch[1]);
+    const height = Number(viewBoxMatch[2]);
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      return { width, height };
+    }
   }
   const widthMatch = svgMarkup.match(/<svg[^>]*\bwidth=["']([\d.]+)(?:px)?["']/i);
+  const heightMatch = svgMarkup.match(/<svg[^>]*\bheight=["']([\d.]+)(?:px)?["']/i);
   if (widthMatch) {
-    const w = Number(widthMatch[1]);
-    if (Number.isFinite(w) && w > 0) return w;
+    const width = Number(widthMatch[1]);
+    const height = heightMatch ? Number(heightMatch[1]) : width * 0.6;
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      return { width, height };
+    }
   }
   return null;
 }
@@ -106,14 +115,29 @@ function DiagramLightbox({
   caption?: string;
   onClose: () => void;
 }) {
-  const [zoom, setZoom] = useState(1.25);
+  const [zoom, setZoom] = useState(1);
   const [dragging, setDragging] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const dragOrigin = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(
     null,
   );
 
-  const intrinsicWidth = useMemo(() => parseSvgIntrinsicWidth(svg), [svg]);
+  const intrinsic = useMemo(() => parseSvgIntrinsicSize(svg), [svg]);
+
+  const computeFitZoom = (): number => {
+    const vp = viewportRef.current;
+    if (!vp || !intrinsic) return 1;
+    const availW = vp.clientWidth - 64;
+    const availH = vp.clientHeight - 64;
+    if (availW <= 0 || availH <= 0) return 1;
+    const ratio = Math.min(availW / intrinsic.width, availH / intrinsic.height, 2);
+    return clampZoom(ratio);
+  };
+
+  useEffect(() => {
+    setZoom(computeFitZoom());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [svg]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -128,12 +152,13 @@ function DiagramLightbox({
         setZoom((z) => clampZoom(z - ZOOM_STEP));
       } else if (e.key === "0") {
         e.preventDefault();
-        setZoom(1);
+        setZoom(computeFitZoom());
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose, intrinsic]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!e.ctrlKey && !e.metaKey) return;
@@ -166,7 +191,7 @@ function DiagramLightbox({
     setDragging(false);
   };
 
-  const zoomedWidthPx = intrinsicWidth ? Math.round(intrinsicWidth * zoom) : null;
+  const zoomedWidthPx = intrinsic ? Math.round(intrinsic.width * zoom) : null;
 
   const modal = (
     <div
@@ -203,7 +228,7 @@ function DiagramLightbox({
               aria-label="Reset zoom"
               onClick={() => setZoom(1)}
               className="inline-flex h-8 min-w-[3.75rem] items-center justify-center rounded-lg border border-line bg-card px-2 font-mono text-xs font-medium text-fg-strong transition-colors hover:bg-chip cursor-pointer"
-              title="Reset zoom (0)"
+              title="Set zoom to 100%"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -219,8 +244,9 @@ function DiagramLightbox({
             <button
               type="button"
               aria-label="Reset zoom to fit"
-              onClick={() => setZoom(1)}
+              onClick={() => setZoom(computeFitZoom())}
               className="hidden h-8 items-center gap-1 rounded-lg border border-line bg-card px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-chip hover:text-fg-strong sm:inline-flex cursor-pointer"
+              title="Fit diagram to window (0)"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Fit</span>
@@ -247,18 +273,19 @@ function DiagramLightbox({
             dragging ? "cursor-grabbing select-none" : "cursor-grab"
           }`}
         >
-          <div className="flex min-h-full min-w-full items-center justify-center">
+          {/* Use m-auto inside w-max min-w-full instead of justify-center so overflowing sides are never clipped to unreachable negative scroll coordinates. */}
+          <div className="flex min-h-full w-max min-w-full">
             <div
               data-testid="diagram-lightbox-svg"
               style={
                 zoomedWidthPx
                   ? { width: `${zoomedWidthPx}px` }
-                  : { transform: `scale(${zoom})`, transformOrigin: "top center" }
+                  : { transform: `scale(${zoom})`, transformOrigin: "top left" }
               }
               className={
                 zoomedWidthPx
-                  ? "shrink-0 [&_svg]:h-auto [&_svg]:w-full [&_svg]:max-w-none"
-                  : "shrink-0 [&_svg]:max-w-none"
+                  ? "m-auto shrink-0 [&_svg]:!h-auto [&_svg]:!w-full [&_svg]:!max-w-none"
+                  : "m-auto shrink-0 [&_svg]:!max-w-none"
               }
               dangerouslySetInnerHTML={{ __html: svg }}
             />
@@ -377,7 +404,7 @@ export function MermaidDiagramCanvas({
                 setExpanded(true);
               }
             }}
-            className="flex cursor-zoom-in justify-center overflow-x-auto rounded-lg transition-opacity hover:opacity-95 [&_svg]:max-w-full"
+            className="flex cursor-zoom-in overflow-x-auto rounded-lg transition-opacity hover:opacity-95 [&>svg]:mx-auto [&>svg]:max-w-full"
             dangerouslySetInnerHTML={{ __html: svg }}
           />
         ) : (

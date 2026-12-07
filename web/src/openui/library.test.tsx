@@ -143,11 +143,11 @@ describe("ShowMe OpenUI component library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enlarge diagram" }));
     const dialog = screen.getByTestId("diagram-lightbox");
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("125%");
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
 
     // Zoom in and reset
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("150%");
+    expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("125%");
 
     fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
     expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
