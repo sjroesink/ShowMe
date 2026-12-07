@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      overflow: hidden;
+    }
+    #root {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      width: 100%;
+    }
+    #root svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+  </style>
+  <script src="./mermaid.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const PALETTES = {
+      light: {
+        background: "#ffffff",
+        surface: "#ffffff",
+        surfaceAlt: "#efefef",
+        panel: "#fafafa",
+        line: "#cfcfcf",
+        edge: "#6b6b6b",
+        text: "#111111",
+        muted: "#525252",
+      },
+      dark: {
+        background: "#1c1c1c",
+        surface: "#262626",
+        surfaceAlt: "#2a2a2a",
+        panel: "#161616",
+        line: "#3d3d3d",
+        edge: "#8c8c8c",
+        text: "#f5f5f5",
+        muted: "#a6a6a6",
+      },
+    };
+
+    let renderSeq = 0;
+
+    window.renderShowMeMermaid = async function(source, mode, zoomMode) {
+      const seq = ++renderSeq;
+      const p = PALETTES[mode === "light" ? "light" : "dark"];
+      const container = document.getElementById("root");
+      try {
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: "base",
+          securityLevel: "strict",
+          themeVariables: {
+            darkMode: mode !== "light",
+            fontFamily: "sans-serif",
+            fontSize: "15px",
+            background: p.background,
+            primaryColor: p.surface,
+            primaryTextColor: p.text,
+            primaryBorderColor: p.line,
+            secondaryColor: p.surfaceAlt,
+            secondaryTextColor: p.text,
+            secondaryBorderColor: p.line,
+            tertiaryColor: p.panel,
+            tertiaryTextColor: p.text,
+            tertiaryBorderColor: p.line,
+            lineColor: p.edge,
+            textColor: p.text,
+            mainBkg: p.surface,
+            nodeBorder: p.line,
+            clusterBkg: p.panel,
+            clusterBorder: p.line,
+            edgeLabelBackground: p.background,
+            titleColor: p.text,
+            noteBkgColor: p.surfaceAlt,
+            noteTextColor: p.text,
+            noteBorderColor: p.line,
+            actorBkg: p.surface,
+            actorBorder: p.line,
+            actorTextColor: p.text,
+            signalColor: p.edge,
+            signalTextColor: p.text,
+            labelBoxBkgColor: p.surfaceAlt,
+            labelTextColor: p.text,
+            loopTextColor: p.muted,
+          },
+        });
+        const result = await mermaid.render("showme_mmd_" + seq + "_" + Date.now(), source);
+        if (seq !== renderSeq) return;
+        container.innerHTML = result.svg;
+        const svg = container.querySelector("svg");
+        if (svg && zoomMode) {
+          svg.style.maxWidth = "none";
+          svg.style.width = "100%";
+          svg.style.height = "auto";
+        }
+        const rect = svg ? svg.getBoundingClientRect() : { width: 320, height: 180 };
+        if (window.ShowMeMermaidBridge) {
+          window.ShowMeMermaidBridge.onRendered(
+            Math.ceil(rect.width || 320),
+            Math.ceil(rect.height || 180),
+            result.svg
+          );
+        }
+      } catch (err) {
+        if (seq !== renderSeq) return;
+        container.innerHTML = "";
+        if (window.ShowMeMermaidBridge) {
+          window.ShowMeMermaidBridge.onError(String(err && err.message ? err.message : err));
+        }
+      }
+    };
+  </script>
+</body>
+</html>

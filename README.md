@@ -129,6 +129,39 @@ You can run a personal ShowMe instance on a home server (such as **Unraid**) bac
 4. **Expose privately over Tailscale HTTPS** (e.g. Unraid Tailscale sidecar / Tailscale Serve pointing to port `4173` -> `https://showme.<your-tailnet>.ts.net`).
 5. **Install the GitHub userscript in 1 click** by opening `https://showme.<your-tailnet>.ts.net/showme-github.user.js` in your browser. ShowMe automatically injects your Tailscale origin and `@connect` host into the script — no manual editing or `showme://` protocol handler needed.
 
+## Android App (Jetpack Compose)
+
+ShowMe includes a native Android app under [`android/`](android/) built with **Jetpack Compose** and the official **OpenUI Compose** surface (`com.openui:openui-compose`). It connects directly to any ShowMe server (local over USB or self-hosted over Tailscale HTTPS) without modifying the backend.
+
+### Highlights
+
+- **Multi-server profiles**: Switch between your local workstation and self-hosted Tailscale ShowMe instances, with live `/api/health` validation.
+- **Mobile 3-tab layout (`Tree | View | Chat`)**: Full exploration tree (with multi-root support), native OpenUI rendering (16 components, Karla/Montserrat/Noto Sans Mono typography, offline Mermaid diagrams with pinch-to-zoom/pan lightbox, syntax-highlighted code & diffs, snapshot version history), and rich Markdown + inline OpenUI chat with block-comment chips and interactive tool approvals (`Allow once` / `Allow for session` / `Deny`).
+- **Android Share Sheet & `showme://` deep links**: Share a GitHub PR URL, public `https://` page, or text from Chrome or the GitHub app straight into ShowMe (general web URLs require explicit confirmation).
+- **Offline cache & smart background notifications**: Room stale-while-revalidate caching lets you read cached sessions offline, while a lifecycle-aware foreground service stays active only when streams or pending approvals are in flight in the background (with inline `Allow once` / `Deny` notification actions).
+
+### Build & Install Locally
+
+Requires **JDK 17** and the Android SDK (`platforms;android-37.0` and `build-tools;37.0.0`).
+
+```bash
+cd android
+./gradlew :app:openuiExportSpec :app:testDebugUnitTest :app:assembleDebug
+
+# Install onto a connected Android device or emulator
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Connecting to Your ShowMe Server
+
+- **Self-hosted (Tailscale HTTPS, recommended):** Start ShowMe over Tailscale Serve (see above) and enter `https://showme.<your-tailnet>.ts.net` during Android onboarding.
+- **Local desktop over USB (`adb reverse`):**
+  ```bash
+  showme --serve
+  adb reverse tcp:4173 tcp:4173
+  ```
+  Then enter `http://127.0.0.1:4173` in the Android app (debug builds allow cleartext localhost traffic; release builds require HTTPS).
+
 ## Development Commands
 
 ```bash
