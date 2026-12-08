@@ -1239,6 +1239,10 @@ export class SessionManager {
     this.rootSourceResolver = options.rootSourceResolver;
   }
 
+  isLocalPathsAllowed(): boolean {
+    return this.allowLocalPaths;
+  }
+
   register(session: ShowMeSession, setAsDefault = false): void {
     this.sessions.set(session.id, session);
     if (setAsDefault || !this.defaultSessionId) {

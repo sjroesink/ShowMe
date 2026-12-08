@@ -1,7 +1,47 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { renderKatex, renderKatexSyncIfLoaded } from "./katexLoader";
 
 const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+  /(`[^`\n]+`|\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*|(?<![\\\w])\$([^\s$`]|[^\s$`][^$\n`]*?[^\s$`])\$(?!\d))/g;
+
+function InlineMathSpan({ expr }: { expr: string }) {
+  const [html, setHtml] = useState<string | null>(() => renderKatexSyncIfLoaded(expr, false));
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncHtml = renderKatexSyncIfLoaded(expr, false);
+    if (syncHtml) {
+      setHtml(syncHtml);
+      return;
+    }
+    void renderKatex(expr, false)
+      .then((rendered) => {
+        if (!cancelled) setHtml(rendered);
+      })
+      .catch(() => {
+        if (!cancelled) setHtml(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [expr]);
+
+  if (!html) {
+    return (
+      <code data-inline-math={expr} className="font-mono text-[0.9em] text-fg-strong">
+        {expr}
+      </code>
+    );
+  }
+
+  return (
+    <span
+      data-inline-math={expr}
+      className="inline-block align-baseline text-fg-strong"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
 
 export function InlineRichText({ text }: { text?: string | null }) {
   if (!text) return null;
@@ -19,6 +59,7 @@ export function InlineRichText({ text }: { text?: string | null }) {
     const token = match[0];
     const linkLabel = match[2];
     const linkHref = match[3];
+    const mathExpr = match[4];
 
     if (token.startsWith("`") && token.endsWith("`")) {
       parts.push(
@@ -53,6 +94,8 @@ export function InlineRichText({ text }: { text?: string | null }) {
           {token.slice(1, -1)}
         </em>,
       );
+    } else if (mathExpr) {
+      parts.push(<InlineMathSpan key={key++} expr={mathExpr} />);
     } else {
       parts.push(token);
     }

@@ -28,12 +28,23 @@ const IGNORED_FILES = new Set([
   "bun.lockb",
 ]);
 
+const IMAGE_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".avif",
+  ".svg",
+]);
+
 const BINARY_EXTENSIONS = new Set([
   ".png",
   ".jpg",
   ".jpeg",
   ".gif",
   ".webp",
+  ".avif",
   ".ico",
   ".pdf",
   ".zip",
@@ -52,16 +63,19 @@ const BINARY_EXTENSIONS = new Set([
 ]);
 
 const MAX_FILES_WALK = 250;
+const MAX_IMAGES_WALK = 40;
 const MAX_SINGLE_FILE_CHARS = 48_000;
 const MAX_DRILLDOWN_CHARS = 32_000;
 
 interface WalkResult {
   files: string[];
+  images: string[];
   truncated: boolean;
 }
 
 async function walkDirectory(rootDir: string): Promise<WalkResult> {
   const files: string[] = [];
+  const images: string[] = [];
   let truncated = false;
 
   async function visit(dir: string, relBase: string, depth: number): Promise<void> {
@@ -86,15 +100,19 @@ async function walkDirectory(rootDir: string): Promise<WalkResult> {
         );
       } else if (entry.isFile()) {
         if (IGNORED_FILES.has(entry.name)) continue;
+        const relPath = relBase ? `${relBase}/${entry.name}` : entry.name;
         const ext = path.extname(entry.name).toLowerCase();
+        if (IMAGE_EXTENSIONS.has(ext) && images.length < MAX_IMAGES_WALK) {
+          images.push(relPath);
+        }
         if (BINARY_EXTENSIONS.has(ext)) continue;
-        files.push(relBase ? `${relBase}/${entry.name}` : entry.name);
+        files.push(relPath);
       }
     }
   }
 
   await visit(rootDir, "", 0);
-  return { files, truncated };
+  return { files, images, truncated };
 }
 
 async function safeReadTextFile(filePath: string, maxChars: number): Promise<string> {
@@ -193,6 +211,12 @@ export async function loadLocalPathSource(
     options?.prompt?.trim() ? `\n## User Focus\n${options.prompt.trim()}` : "",
     "\n## File Tree",
     ...walk.files.map((f) => `- ${f}`),
+    ...(walk.images.length > 0
+      ? [
+          "\n## Repository Images (usable in Image / CompareImages)",
+          ...walk.images.map((img) => `- ${img}`),
+        ]
+      : []),
     ...(keySnippets.length > 0 ? ["\n## Key Entry Files", ...keySnippets] : []),
   ].filter(Boolean);
 

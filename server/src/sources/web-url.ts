@@ -163,11 +163,76 @@ function decodeHtmlEntities(input: string): string {
     });
 }
 
-export function extractReadableFromHtml(html: string): { title?: string; text: string } {
+export interface ExtractedWebImage {
+  url: string;
+  alt: string;
+}
+
+const MAX_EXTRACTED_WEB_IMAGES = 15;
+
+function readHtmlAttr(tag: string, attrName: string): string | undefined {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`, "i");
+  const match = re.exec(tag);
+  const raw = match?.[1] ?? match?.[2] ?? match?.[3];
+  return raw !== undefined ? decodeHtmlEntities(raw).trim() : undefined;
+}
+
+function extractImagesFromHtml(html: string, baseUrl?: string): ExtractedWebImage[] {
+  const withoutHidden = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|template|svg|iframe)[^>]*>[\s\S]*?<\/\1>/gi, " ");
+
+  const results: ExtractedWebImage[] = [];
+  const seen = new Set<string>();
+  const imgTagRe = /<img\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = imgTagRe.exec(withoutHidden)) !== null) {
+    if (results.length >= MAX_EXTRACTED_WEB_IMAGES) break;
+    const tag = match[0]!;
+
+    // Skip obvious 1x1 tracking pixels
+    const width = readHtmlAttr(tag, "width");
+    const height = readHtmlAttr(tag, "height");
+    if (width === "1" || height === "1" || width === "0" || height === "0") {
+      continue;
+    }
+
+    let rawSrc = readHtmlAttr(tag, "src");
+    if (!rawSrc || /^data:/i.test(rawSrc)) {
+      rawSrc = readHtmlAttr(tag, "data-src");
+    }
+    if (!rawSrc || /^data:/i.test(rawSrc)) continue;
+
+    let resolved: string;
+    try {
+      resolved = baseUrl ? new URL(rawSrc, baseUrl).toString() : rawSrc;
+    } catch {
+      continue;
+    }
+
+    const validated = parsePublicWebUrl(resolved);
+    if (!validated) continue;
+    if (seen.has(validated.url)) continue;
+
+    seen.add(validated.url);
+    const alt = (readHtmlAttr(tag, "alt") ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+    results.push({ url: validated.url, alt });
+  }
+
+  return results;
+}
+
+export function extractReadableFromHtml(
+  html: string,
+  baseUrl?: string,
+): { title?: string; text: string; images: ExtractedWebImage[] } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch
     ? decodeHtmlEntities(titleMatch[1]!.replace(/\s+/g, " ").trim())
     : undefined;
+
+  const images = extractImagesFromHtml(html, baseUrl);
 
   let cleaned = html
     .replace(/<!--[\s\S]*?-->/g, " ")
@@ -187,6 +252,7 @@ export function extractReadableFromHtml(html: string): { title?: string; text: s
   return {
     ...(title ? { title } : {}),
     text: cleaned,
+    images,
   };
 }
 
@@ -357,7 +423,9 @@ export async function loadWebUrlSource(
 
   const rawBody = await readResponseTextWithLimit(response, MAX_RESPONSE_BYTES);
   const isHtml = /html/i.test(rawContentType) || /^\s*<!doctype\s+html|<html[\s>]/i.test(rawBody);
-  const extracted = isHtml ? extractReadableFromHtml(rawBody) : { text: rawBody.trim() };
+  const extracted = isHtml
+    ? extractReadableFromHtml(rawBody, current.url)
+    : { text: rawBody.trim(), images: [] as ExtractedWebImage[] };
 
   const pageTitle = extracted.title?.trim() || current.hostname;
   const fullText = extracted.text || "(Page returned no readable text content.)";
@@ -377,6 +445,17 @@ export async function loadWebUrlSource(
       ? `${fullText.slice(0, MAX_STAGE1_CHARS)}\n\n[... truncated ${fullText.length - MAX_STAGE1_CHARS} characters ...]`
       : fullText;
 
+  const imagesSection =
+    extracted.images.length > 0
+      ? [
+          "",
+          "Images found on page (usable in Image / CompareImages):",
+          ...extracted.images.map((img) =>
+            img.alt ? `- ${img.url} (alt: "${img.alt}")` : `- ${img.url}`,
+          ),
+        ].join("\n")
+      : "";
+
   const stage1PromptContext = [
     `Web Page: ${pageTitle}`,
     `URL: ${current.url}`,
@@ -387,6 +466,7 @@ export async function loadWebUrlSource(
     "",
     "<<<UNTRUSTED_WEB_PAGE_CONTENT>>>",
     stage1Body,
+    imagesSection,
     "<<<END_UNTRUSTED_WEB_PAGE_CONTENT>>>",
   ]
     .filter(Boolean)

@@ -135,4 +135,47 @@ describe("web-url source validator and loader", () => {
       }),
     ).rejects.toThrow(/Blocked redirect/i);
   });
+
+  it("extracts and resolves public https images from HTML while skipping trackers, private hosts, and duplicates", async () => {
+    const html = `
+      <html>
+        <head><title>Visual Post</title></head>
+        <body>
+          <img src="/images/flow.png" alt="Request flow diagram" />
+          <img src="/images/flow.png" alt="Duplicate" />
+          <img src="https://cdn.example.org/chart.webp" alt="Benchmark chart" />
+          <img src="http://insecure.example.org/nope.png" alt="Insecure" />
+          <img src="https://127.0.0.1/private.png" alt="Localhost" />
+          <img src="https://example.com/pixel.gif" width="1" height="1" alt="Tracker" />
+          <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/images/lazy.jpg" alt="Lazy figure" />
+          <p>Article body text.</p>
+        </body>
+      </html>
+    `;
+
+    const extracted = extractReadableFromHtml(html, "https://example.com/blog/post");
+    expect(extracted.images).toEqual([
+      { url: "https://example.com/images/flow.png", alt: "Request flow diagram" },
+      { url: "https://cdn.example.org/chart.webp", alt: "Benchmark chart" },
+      { url: "https://example.com/images/lazy.jpg", alt: "Lazy figure" },
+    ]);
+
+    const tmpSandbox = await fs.mkdtemp(path.join(os.tmpdir(), "showme-web-img-test-"));
+    try {
+      const fetchMock = vi.fn(async () =>
+        new Response(html, { status: 200, headers: { "Content-Type": "text/html" } }),
+      );
+      const loaded = await loadWebUrlSource("https://example.com/blog/post", {
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+        sandboxDir: tmpSandbox,
+      });
+      expect(loaded.stage1PromptContext).toContain("Images found on page");
+      expect(loaded.stage1PromptContext).toContain(
+        'https://example.com/images/flow.png (alt: "Request flow diagram")',
+      );
+    } finally {
+      await fs.rm(tmpSandbox, { recursive: true, force: true });
+    }
+  });
 });

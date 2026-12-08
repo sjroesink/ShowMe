@@ -12,30 +12,62 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import {
+  AccordionItemPropsSchema,
+  AccordionPropsSchema,
   BulletListPropsSchema,
   CalloutPropsSchema,
   CardPropsSchema,
+  ChartPropsSchema,
+  ChecklistPropsSchema,
   CodeBlockPropsSchema,
   CodeDiffPropsSchema,
+  ColumnsPropsSchema,
+  CompareImagesPropsSchema,
   DiagramPropsSchema,
   ExploreButtonPropsSchema,
   ExploreGroupPropsSchema,
+  FileTreePropsSchema,
+  ImagePropsSchema,
   KeyValueItemPropsSchema,
   KeyValueListPropsSchema,
+  MathPropsSchema,
   MetricPropsSchema,
   MetricRowPropsSchema,
   PagePropsSchema,
   RiskBadgePropsSchema,
   SHOWME_COMPONENT_GROUPS,
   SectionPropsSchema,
+  StepPropsSchema,
+  StepsPropsSchema,
+  SvgPropsSchema,
+  TabPropsSchema,
+  TablePropsSchema,
+  TabsPropsSchema,
   TextPropsSchema,
 } from "@showme/shared";
 import { useShowMeStore } from "../store/session-store";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { ChartView } from "./ChartView";
+import { ChecklistView } from "./ChecklistView";
 import { CodeDiffView, CodeSnippetView } from "./CodeViewer";
 import { CommentableBlock } from "./CommentableBlock";
+import { CompareImagesView } from "./CompareImagesView";
+import { FileTreeView } from "./FileTreeView";
+import { ImageView } from "./ImageView";
 import { InlineRichText } from "./InlineRichText";
+import {
+  AccordionItemView,
+  AccordionView,
+  ColumnsView,
+  StepItemView,
+  StepsView,
+  TabContentView,
+  TabsView,
+} from "./LayoutContainers";
+import { MathView } from "./MathView";
 import { MermaidDiagramView } from "./MermaidDiagram";
+import { SvgView } from "./SvgView";
+import { TableView } from "./TableView";
 
 const BLOCK_MARKDOWN_RE =
   /(?:^|\n)\s*(?:```|#{1,6}\s+|[-*•]\s+|\d+\.\s+|>\s+|\|.+\|\s*\n\s*\|?\s*:?-{2,})/m;
@@ -502,6 +534,119 @@ const PageComponent = defineComponent({
   ),
 });
 
+const TabsComponent = defineComponent({
+  name: "Tabs",
+  description: "Organizes alternative views into switchable tabs.",
+  props: TabsPropsSchema,
+  component: ({ props, renderNode, statementId }) => (
+    <TabsView props={props} renderNode={renderNode} statementId={statementId} />
+  ),
+});
+
+const TabComponent = defineComponent({
+  name: "Tab",
+  description: "A single selectable panel inside a Tabs container.",
+  props: TabPropsSchema,
+  component: ({ props, renderNode }) => <TabContentView props={props} renderNode={renderNode} />,
+});
+
+const AccordionComponent = defineComponent({
+  name: "Accordion",
+  description: "Groups collapsible secondary details.",
+  props: AccordionPropsSchema,
+  component: ({ props, renderNode, statementId }) => (
+    <AccordionView props={props} renderNode={renderNode} statementId={statementId} />
+  ),
+});
+
+const AccordionItemComponent = defineComponent({
+  name: "AccordionItem",
+  description: "A collapsible disclosure panel inside an Accordion.",
+  props: AccordionItemPropsSchema,
+  component: ({ props, renderNode }) => <AccordionItemView props={props} renderNode={renderNode} />,
+});
+
+const ColumnsComponent = defineComponent({
+  name: "Columns",
+  description: "Arranges 2 or 3 blocks side-by-side on wide screens.",
+  props: ColumnsPropsSchema,
+  component: ({ props, renderNode }) => <ColumnsView props={props} renderNode={renderNode} />,
+});
+
+const StepsComponent = defineComponent({
+  name: "Steps",
+  description: "Presents an ordered walkthrough or timeline.",
+  props: StepsPropsSchema,
+  component: ({ props, renderNode, statementId }) => (
+    <StepsView props={props} renderNode={renderNode} statementId={statementId} />
+  ),
+});
+
+const StepComponent = defineComponent({
+  name: "Step",
+  description: "A single item inside a Steps walkthrough.",
+  props: StepPropsSchema,
+  component: ({ props, renderNode }) => <StepItemView props={props} renderNode={renderNode} />,
+});
+
+const TableComponent = defineComponent({
+  name: "Table",
+  description: "Renders a sortable, optionally searchable structured data table.",
+  props: TablePropsSchema,
+  component: ({ props, statementId }) => <TableView props={props} statementId={statementId} />,
+});
+
+const ChartComponent = defineComponent({
+  name: "Chart",
+  description: "Renders a lightweight interactive SVG chart.",
+  props: ChartPropsSchema,
+  component: ({ props, statementId }) => <ChartView props={props} statementId={statementId} />,
+});
+
+const FileTreeComponent = defineComponent({
+  name: "FileTree",
+  description: "Renders a collapsible directory/file tree with change metadata.",
+  props: FileTreePropsSchema,
+  component: ({ props, statementId }) => <FileTreeView props={props} statementId={statementId} />,
+});
+
+const ChecklistComponent = defineComponent({
+  name: "Checklist",
+  description: "Renders an interactive checklist persisted in localStorage.",
+  props: ChecklistPropsSchema,
+  component: ({ props, statementId }) => <ChecklistView props={props} statementId={statementId} />,
+});
+
+const SvgComponent = defineComponent({
+  name: "Svg",
+  description: "Renders a sanitized custom inline SVG graphic.",
+  props: SvgPropsSchema,
+  component: ({ props, statementId }) => <SvgView props={props} statementId={statementId} />,
+});
+
+const ImageComponent = defineComponent({
+  name: "Image",
+  description: "Displays a validated https:// or local repository image.",
+  props: ImagePropsSchema,
+  component: ({ props, statementId }) => <ImageView props={props} statementId={statementId} />,
+});
+
+const CompareImagesComponent = defineComponent({
+  name: "CompareImages",
+  description: "Interactive before/after image comparison slider.",
+  props: CompareImagesPropsSchema,
+  component: ({ props, statementId }) => (
+    <CompareImagesView props={props} statementId={statementId} />
+  ),
+});
+
+const MathComponent = defineComponent({
+  name: "Math",
+  description: "Renders a display-mode LaTeX mathematical formula via KaTeX.",
+  props: MathPropsSchema,
+  component: ({ props, statementId }) => <MathView props={props} statementId={statementId} />,
+});
+
 export const showMeReactLibrary = createLibrary({
   id: "showme-review-v1",
   root: "Page",
@@ -509,6 +654,13 @@ export const showMeReactLibrary = createLibrary({
     PageComponent,
     SectionComponent,
     CardComponent,
+    TabsComponent,
+    TabComponent,
+    AccordionComponent,
+    AccordionItemComponent,
+    ColumnsComponent,
+    StepsComponent,
+    StepComponent,
     TextComponent,
     MetricRowComponent,
     MetricComponent,
@@ -517,9 +669,17 @@ export const showMeReactLibrary = createLibrary({
     BulletListComponent,
     RiskBadgeComponent,
     CalloutComponent,
+    TableComponent,
+    ChartComponent,
+    FileTreeComponent,
+    ChecklistComponent,
     CodeBlockComponent,
     CodeDiffComponent,
     DiagramComponent,
+    SvgComponent,
+    ImageComponent,
+    CompareImagesComponent,
+    MathComponent,
     ExploreGroupComponent,
     ExploreButtonComponent,
   ],

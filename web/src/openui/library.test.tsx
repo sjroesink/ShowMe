@@ -156,4 +156,66 @@ describe("ShowMe OpenUI component library", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("diagram-lightbox")).not.toBeInTheDocument();
   });
+
+  it("renders a full combined page using both legacy and all new rich UI components together", async () => {
+    useShowMeStore.setState({
+      session: {
+        id: "sess_combo",
+        driver: "claude",
+        title: "Combined",
+        source: { kind: "prompt", prompt: "combined" },
+        stage2Status: "idle",
+        createdAt: "",
+        rootNodeId: "root",
+        nodes: {},
+        messages: [],
+      },
+      activeNodeId: "root",
+    });
+
+    const combined = [
+      'root = Page("Combined Showcase", "Legacy + Rich UI", [b1], [metrics, cols, tabs, acc, steps, tbl, ch, ft, chk, svg1, img1, cmp1, math1, exp])',
+      'b1 = RiskBadge("low", "Verified")',
+      'metrics = MetricRow([m1, m2])',
+      'm1 = Metric("Components", "31", "positive")',
+      'm2 = Metric("Tests", "Passing", "neutral")',
+      'cols = Columns([t1, c1], 2)',
+      't1 = Text("Complexity $O(n)$ with `fastPath()`.")',
+      'c1 = Callout("info", "Note", "All blocks render cleanly.")',
+      'tabs = Tabs([tab1, tab2], "Views")',
+      'tab1 = Tab("v1", "Summary", [t1])',
+      'tab2 = Tab("v2", "More", [c1])',
+      'acc = Accordion([ai1], "Extra")',
+      'ai1 = AccordionItem("a1", "Deep Note", [t1])',
+      'steps = Steps([s1], "Plan")',
+      's1 = Step("Step One", "Initialize", "done")',
+      'tbl = Table("Stats", [{key: "k", label: "Name"}, {key: "v", label: "Count", type: "number"}], [{k: "A", v: 10}, {k: "B", v: 2}])',
+      'ch = Chart("Trend", "line", ["T1", "T2"], [{name: "Score", values: [10, 25]}])',
+      'ft = FileTree("Files", [{path: "web/src/openui/library.tsx", status: "modified", additions: 50, deletions: 2}])',
+      'chk = Checklist("Checks", [{id: "c-1", label: "All green"}])',
+      'svg1 = Svg("Box", "<svg viewBox=\\"0 0 40 20\\"><rect width=\\"40\\" height=\\"20\\" /></svg>")',
+      'img1 = Image("Arch", "docs/arch.png", "Arch image")',
+      'cmp1 = CompareImages("Diff", "docs/a.png", "docs/b.png")',
+      'math1 = Math("E = mc^2", "Energy")',
+      'exp = ExploreGroup("Next", [e1])',
+      'e1 = ExploreButton("next-1", "Dig deeper", "More details")',
+    ].join("\n");
+
+    render(<Renderer library={showMeReactLibrary} response={combined} isStreaming={false} />);
+
+    expect(screen.getByText("Combined Showcase")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Deep Note/i })).toBeInTheDocument();
+    expect(screen.getByText("Step One")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Count" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Trend" })).toBeInTheDocument();
+    expect(screen.getByText("library.tsx")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "All green" })).toBeInTheDocument();
+    expect(screen.getByTestId("svg-rendered")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Arch image" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: /Diff comparison slider/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("math-rendered")).toBeInTheDocument();
+    });
+  });
 });

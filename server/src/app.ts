@@ -49,6 +49,23 @@ const MIME_TYPES: Record<string, string> = {
   ".ttf": "font/ttf",
 };
 
+const ASSET_IMAGE_MIME_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+};
+
+const MAX_SESSION_ASSET_BYTES = 10 * 1024 * 1024;
+
+function isRealPathInsideRoot(rootReal: string, targetReal: string): boolean {
+  const rel = path.relative(rootReal, targetReal);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 export interface CreateAppOptions {
   staticDir?: string;
   userscriptPath?: string;
@@ -271,6 +288,120 @@ export function createApp(manager: SessionManager, options: CreateAppOptions = {
       return c.json({ error: "Session not found" }, 404);
     }
     return c.json(session.getState());
+  });
+
+  app.get("/api/sessions/:id/asset", async (c) => {
+    const session = await manager.getOrLoad(c.req.param("id"));
+    if (!session) {
+      return c.json({ error: "Session not found" }, 404);
+    }
+
+    if (!manager.isLocalPathsAllowed()) {
+      return c.json({ error: "Local filesystem assets are disabled on this server." }, 403);
+    }
+
+    const state = session.getState();
+    const candidateRoots = new Set<string>();
+    const addSourceRoot = (src: typeof state.source | undefined) => {
+      if (!src) return;
+      if (src.kind === "local-path") {
+        candidateRoots.add(src.isDirectory ? src.resolvedPath : path.dirname(src.resolvedPath));
+      } else if (src.kind === "prompt" && src.workingDirectory) {
+        candidateRoots.add(src.workingDirectory);
+      }
+    };
+    addSourceRoot(state.source);
+    for (const rootId of state.rootNodeIds ?? [state.rootNodeId]) {
+      addSourceRoot(state.nodes[rootId]?.source);
+    }
+
+    if (candidateRoots.size === 0) {
+      return c.json({ error: "Session does not have a local filesystem root." }, 403);
+    }
+
+    const rawPath = c.req.query("path")?.trim() ?? "";
+    if (!rawPath || rawPath.includes("\0")) {
+      return c.json({ error: "Missing or invalid 'path' query parameter." }, 400);
+    }
+    if (
+      rawPath.startsWith("/") ||
+      rawPath.startsWith("\\") ||
+      /^[a-zA-Z]:/.test(rawPath) ||
+      path.isAbsolute(rawPath)
+    ) {
+      return c.json({ error: "Absolute paths are not allowed." }, 403);
+    }
+
+    const normalized = rawPath.replace(/\\/g, "/").replace(/^\.\//, "");
+    const segments = normalized.split("/");
+    if (segments.some((seg) => seg === ".." || seg === "")) {
+      return c.json({ error: "Path traversal segments are not allowed." }, 403);
+    }
+
+    const ext = path.extname(normalized).toLowerCase();
+    const mime = ASSET_IMAGE_MIME_TYPES[ext];
+    if (!mime) {
+      return c.json({ error: `Unsupported image asset type '${ext || "(none)"}'.` }, 415);
+    }
+
+    let blockedByEscape = false;
+    for (const rootDir of candidateRoots) {
+      let rootReal: string;
+      try {
+        rootReal = await fs.promises.realpath(rootDir);
+      } catch {
+        continue;
+      }
+
+      const candidate = path.resolve(rootReal, normalized);
+      if (!isRealPathInsideRoot(rootReal, candidate)) {
+        blockedByEscape = true;
+        continue;
+      }
+
+      let targetReal: string;
+      try {
+        targetReal = await fs.promises.realpath(candidate);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          continue;
+        }
+        return c.json({ error: "Unable to access requested asset." }, 403);
+      }
+
+      if (!isRealPathInsideRoot(rootReal, targetReal)) {
+        blockedByEscape = true;
+        continue;
+      }
+
+      const stat = await fs.promises.stat(targetReal).catch(() => null);
+      if (!stat || !stat.isFile()) {
+        continue;
+      }
+      if (stat.size > MAX_SESSION_ASSET_BYTES) {
+        return c.json(
+          { error: `Asset exceeds maximum size of ${MAX_SESSION_ASSET_BYTES} bytes.` },
+          413,
+        );
+      }
+
+      const bytes = await fs.promises.readFile(targetReal);
+      const headers: Record<string, string> = {
+        "Content-Type": mime,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=60",
+      };
+      if (ext === ".svg") {
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+      }
+      return new Response(bytes, { status: 200, headers });
+    }
+
+    if (blockedByEscape) {
+      return c.json({ error: "Requested asset resolves outside the session root." }, 403);
+    }
+    return c.json({ error: "Asset not found." }, 404);
   });
 
   app.patch("/api/sessions/:id", async (c) => {

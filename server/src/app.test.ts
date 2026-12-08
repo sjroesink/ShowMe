@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentDriver } from "./agents/index.js";
 import { createApp } from "./app.js";
 import { SessionManager, ShowMeSession } from "./session-store.js";
-import { loadFreeformPromptSource } from "./sources/index.js";
+import { loadFreeformPromptSource, loadLocalPathSource } from "./sources/index.js";
 import { SessionRepository } from "./storage/index.js";
 
 function createFakeDriver(): AgentDriver & { cancelSpy: ReturnType<typeof vi.fn> } {
@@ -786,5 +786,137 @@ describe("Hono HTTP & SSE API", () => {
     await manager.disposeAll();
     await lockedSession.dispose();
     await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it("serves session-scoped local image assets securely and blocks traversal, non-images, oversized files, and disabled/web sessions", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "showme-asset-test-"));
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "showme-asset-outside-"));
+    try {
+      await fs.mkdir(path.join(tmpDir, "docs"), { recursive: true });
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      await fs.writeFile(path.join(tmpDir, "docs", "arch.png"), pngBytes);
+      await fs.writeFile(
+        path.join(tmpDir, "docs", "diagram.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
+        "utf8",
+      );
+      await fs.writeFile(path.join(tmpDir, ".env"), "SECRET=123\n", "utf8");
+      await fs.writeFile(path.join(outsideDir, "escape.png"), pngBytes);
+
+      const loaded = await loadLocalPathSource(tmpDir);
+      const session = new ShowMeSession({
+        id: "sess_local_assets",
+        driver: createFakeDriver(),
+        initialTitle: loaded.title,
+        initialSource: loaded.metadata,
+        sourceLoader: async () => loaded,
+      });
+      await session.start();
+
+      const webSession = new ShowMeSession({
+        id: "sess_web_assets",
+        driver: createFakeDriver(),
+        initialTitle: "Example",
+        initialSource: {
+          kind: "web-url",
+          url: "https://example.com/article",
+          hostname: "example.com",
+        },
+        sourceLoader: async () => ({
+          title: "Example",
+          metadata: {
+            kind: "web-url",
+            url: "https://example.com/article",
+            hostname: "example.com",
+          },
+          stage1PromptContext: "Example text",
+          stage2Promise: Promise.resolve(),
+          workingDirectory: tmpDir,
+          getDrilldownContext: async () => "Example",
+        }),
+      });
+      await webSession.start();
+
+      const manager = new SessionManager({ allowLocalPaths: true });
+      manager.register(session);
+      manager.register(webSession);
+      const app = createApp(manager);
+
+      // 1. Valid PNG
+      const pngRes = await app.request("/api/sessions/sess_local_assets/asset?path=docs/arch.png");
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get("content-type")).toBe("image/png");
+      expect(pngRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(Buffer.from(await pngRes.arrayBuffer())).toEqual(pngBytes);
+
+      // 2. Valid SVG includes sandbox CSP
+      const svgRes = await app.request(
+        "/api/sessions/sess_local_assets/asset?path=docs/diagram.svg",
+      );
+      expect(svgRes.status).toBe(200);
+      expect(svgRes.headers.get("content-type")).toBe("image/svg+xml");
+      expect(svgRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+
+      // 3. Traversal & absolute paths blocked
+      const travRes = await app.request(
+        "/api/sessions/sess_local_assets/asset?path=../escape.png",
+      );
+      expect(travRes.status).toBe(403);
+
+      const absRes = await app.request(
+        `/api/sessions/sess_local_assets/asset?path=${encodeURIComponent(path.join(outsideDir, "escape.png"))}`,
+      );
+      expect(absRes.status).toBe(403);
+
+      // 4. Non-image files blocked with 415
+      const envRes = await app.request("/api/sessions/sess_local_assets/asset?path=.env");
+      expect(envRes.status).toBe(415);
+
+      // 5. Missing image returns 404
+      const missingRes = await app.request(
+        "/api/sessions/sess_local_assets/asset?path=docs/nope.png",
+      );
+      expect(missingRes.status).toBe(404);
+
+      // 6. Oversized image (> 10 MiB) returns 413
+      const hugePath = path.join(tmpDir, "docs", "huge.png");
+      await fs.writeFile(hugePath, Buffer.alloc(10 * 1024 * 1024 + 16));
+      const hugeRes = await app.request("/api/sessions/sess_local_assets/asset?path=docs/huge.png");
+      expect(hugeRes.status).toBe(413);
+
+      // 7. Web-URL session cannot serve local files
+      const webRes = await app.request("/api/sessions/sess_web_assets/asset?path=docs/arch.png");
+      expect(webRes.status).toBe(403);
+
+      // 8. Symlink escape blocked (when OS permits symlink creation)
+      const symlinkPath = path.join(tmpDir, "docs", "link.png");
+      let symlinkCreated = false;
+      try {
+        await fs.symlink(path.join(outsideDir, "escape.png"), symlinkPath);
+        symlinkCreated = true;
+      } catch {
+        // Windows without Developer Mode may disallow symlinks
+      }
+      if (symlinkCreated) {
+        const symRes = await app.request(
+          "/api/sessions/sess_local_assets/asset?path=docs/link.png",
+        );
+        expect(symRes.status).toBe(403);
+      }
+
+      // 9. When allowLocalPaths is false, local asset serving is blocked with 403
+      const lockedManager = new SessionManager({ allowLocalPaths: false });
+      lockedManager.register(session);
+      const lockedApp = createApp(lockedManager);
+      const lockedRes = await lockedApp.request(
+        "/api/sessions/sess_local_assets/asset?path=docs/arch.png",
+      );
+      expect(lockedRes.status).toBe(403);
+
+      await manager.disposeAll();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
   });
 });

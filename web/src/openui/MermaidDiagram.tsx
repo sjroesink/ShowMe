@@ -1,9 +1,9 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useEffect, useId, useState } from "react";
 import { useIsStreaming } from "@openuidev/react-lang";
-import { GitBranch, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { GitBranch, Maximize2 } from "lucide-react";
 import { useThemeMode, type ThemeMode } from "../theme";
 import { InlineRichText } from "./InlineRichText";
+import { MediaLightbox } from "./MediaLightbox";
 
 // Mermaid derives shades from real colours and cannot read CSS variables, so the
 // greys from index.css are repeated here per mode.
@@ -71,237 +71,6 @@ function mermaidConfig(mode: ThemeMode) {
       loopTextColor: p.muted,
     },
   };
-}
-
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 4;
-const ZOOM_STEP = 0.25;
-
-function clampZoom(value: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
-}
-
-function parseSvgIntrinsicSize(svgMarkup: string): { width: number; height: number } | null {
-  const viewBoxMatch = svgMarkup.match(
-    /viewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i,
-  );
-  if (viewBoxMatch) {
-    const width = Number(viewBoxMatch[1]);
-    const height = Number(viewBoxMatch[2]);
-    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
-      return { width, height };
-    }
-  }
-  const widthMatch = svgMarkup.match(/<svg[^>]*\bwidth=["']([\d.]+)(?:px)?["']/i);
-  const heightMatch = svgMarkup.match(/<svg[^>]*\bheight=["']([\d.]+)(?:px)?["']/i);
-  if (widthMatch) {
-    const width = Number(widthMatch[1]);
-    const height = heightMatch ? Number(heightMatch[1]) : width * 0.6;
-    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
-      return { width, height };
-    }
-  }
-  return null;
-}
-
-function DiagramLightbox({
-  title,
-  svg,
-  caption,
-  onClose,
-}: {
-  title: string;
-  svg: string;
-  caption?: string;
-  onClose: () => void;
-}) {
-  const [zoom, setZoom] = useState(1);
-  const [dragging, setDragging] = useState(false);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const dragOrigin = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(
-    null,
-  );
-
-  const intrinsic = useMemo(() => parseSvgIntrinsicSize(svg), [svg]);
-
-  const computeFitZoom = (): number => {
-    const vp = viewportRef.current;
-    if (!vp || !intrinsic) return 1;
-    const availW = vp.clientWidth - 64;
-    const availH = vp.clientHeight - 64;
-    if (availW <= 0 || availH <= 0) return 1;
-    const ratio = Math.min(availW / intrinsic.width, availH / intrinsic.height, 2);
-    return clampZoom(ratio);
-  };
-
-  useEffect(() => {
-    setZoom(computeFitZoom());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svg]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "+" || e.key === "=") {
-        e.preventDefault();
-        setZoom((z) => clampZoom(z + ZOOM_STEP));
-      } else if (e.key === "-" || e.key === "_") {
-        e.preventDefault();
-        setZoom((z) => clampZoom(z - ZOOM_STEP));
-      } else if (e.key === "0") {
-        e.preventDefault();
-        setZoom(computeFitZoom());
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, intrinsic]);
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-    setZoom((z) => clampZoom(z + delta));
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !viewportRef.current) return;
-    dragOrigin.current = {
-      x: e.clientX,
-      y: e.clientY,
-      scrollLeft: viewportRef.current.scrollLeft,
-      scrollTop: viewportRef.current.scrollTop,
-    };
-    setDragging(true);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragOrigin.current || !viewportRef.current) return;
-    const dx = e.clientX - dragOrigin.current.x;
-    const dy = e.clientY - dragOrigin.current.y;
-    viewportRef.current.scrollLeft = dragOrigin.current.scrollLeft - dx;
-    viewportRef.current.scrollTop = dragOrigin.current.scrollTop - dy;
-  };
-
-  const stopDragging = () => {
-    dragOrigin.current = null;
-    setDragging(false);
-  };
-
-  const zoomedWidthPx = intrinsic ? Math.round(intrinsic.width * zoom) : null;
-
-  const modal = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Enlarged diagram: ${title}`}
-      data-testid="diagram-lightbox"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex flex-col bg-canvas/95 p-3 backdrop-blur-sm sm:p-6"
-    >
-      <div className="mx-auto flex h-full w-full max-w-[96rem] flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-panel px-4 py-3 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <GitBranch className="h-4 w-4 shrink-0 text-fg-muted" />
-            <span className="font-heading truncate text-sm font-semibold text-fg-strong sm:text-base">
-              <InlineRichText text={title} />
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Zoom out"
-              disabled={zoom <= MIN_ZOOM}
-              onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-fg-strong transition-colors hover:bg-chip disabled:opacity-35 cursor-pointer"
-            >
-              <ZoomOut className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Reset zoom"
-              onClick={() => setZoom(1)}
-              className="inline-flex h-8 min-w-[3.75rem] items-center justify-center rounded-lg border border-line bg-card px-2 font-mono text-xs font-medium text-fg-strong transition-colors hover:bg-chip cursor-pointer"
-              title="Set zoom to 100%"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              disabled={zoom >= MAX_ZOOM}
-              onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-fg-strong transition-colors hover:bg-chip disabled:opacity-35 cursor-pointer"
-            >
-              <ZoomIn className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Reset zoom to fit"
-              onClick={() => setZoom(computeFitZoom())}
-              className="hidden h-8 items-center gap-1 rounded-lg border border-line bg-card px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-chip hover:text-fg-strong sm:inline-flex cursor-pointer"
-              title="Fit diagram to window (0)"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Fit</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Close diagram preview"
-              onClick={onClose}
-              className="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-fg-muted transition-colors hover:bg-chip hover:text-fg-strong cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          ref={viewportRef}
-          onWheel={handleWheel}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={stopDragging}
-          onPointerLeave={stopDragging}
-          className={`flex-1 overflow-auto bg-card p-6 sm:p-10 ${
-            dragging ? "cursor-grabbing select-none" : "cursor-grab"
-          }`}
-        >
-          {/* Use m-auto inside w-max min-w-full instead of justify-center so overflowing sides are never clipped to unreachable negative scroll coordinates. */}
-          <div className="flex min-h-full w-max min-w-full">
-            <div
-              data-testid="diagram-lightbox-svg"
-              style={
-                zoomedWidthPx
-                  ? { width: `${zoomedWidthPx}px` }
-                  : { transform: `scale(${zoom})`, transformOrigin: "top left" }
-              }
-              className={
-                zoomedWidthPx
-                  ? "m-auto shrink-0 [&_svg]:!h-auto [&_svg]:!w-full [&_svg]:!max-w-none"
-                  : "m-auto shrink-0 [&_svg]:!max-w-none"
-              }
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
-          </div>
-        </div>
-
-        {caption && (
-          <div className="border-t border-line-soft bg-panel px-5 py-3 text-sm leading-relaxed text-fg-muted">
-            <InlineRichText text={caption} />
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }
 
 export function MermaidDiagramCanvas({
@@ -435,10 +204,15 @@ export function MermaidDiagramCanvas({
       </div>
 
       {expanded && svg && (
-        <DiagramLightbox
+        <MediaLightbox
           title={title}
-          svg={svg}
+          content={{ kind: "svg", svg }}
           caption={caption}
+          icon={<GitBranch className="h-4 w-4 shrink-0 text-fg-muted" />}
+          ariaLabel={`Enlarged diagram: ${title}`}
+          closeLabel="Close diagram preview"
+          testId="diagram-lightbox"
+          contentTestId="diagram-lightbox-svg"
           onClose={() => setExpanded(false)}
         />
       )}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { getBlockCommentCounts, useShowMeStore } from "../store/session-store";
+import { useRevealScope } from "./RevealContext";
 
 interface CommentableBlockProps {
   blockType: string;
@@ -45,12 +46,20 @@ export function CommentableBlock({
   );
 
   const isHighlighted = highlightedBlockId === blockId;
+  const revealScope = useRevealScope();
 
   useEffect(() => {
-    if (isHighlighted && containerRef.current) {
-      containerRef.current.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    if (!isHighlighted) return;
+    revealScope?.requestReveal();
+    const scrollTarget = () => {
+      containerRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    };
+    if (revealScope && typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(scrollTarget);
+      return () => cancelAnimationFrame(frame);
     }
-  }, [isHighlighted]);
+    scrollTarget();
+  }, [isHighlighted, revealScope]);
 
   const handleComment = () => {
     addDraftReference({

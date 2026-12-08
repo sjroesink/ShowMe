@@ -97,4 +97,21 @@ describe("Local path and freeform prompt source loaders", () => {
     expect(promptRes.workingDirectory).toContain("showme-web-sandbox");
     expect(promptRes.workingDirectory).not.toBe(dir);
   });
+
+  it("discovers repository images separately from text files and includes them in stage-1 context", async () => {
+    const dir = await makeTempFixture();
+    await fs.mkdir(path.join(dir, "docs"), { recursive: true });
+    await fs.writeFile(path.join(dir, "docs", "architecture.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await fs.writeFile(path.join(dir, "docs", "flow.webp"), Buffer.from([0x52, 0x49, 0x46, 0x46]));
+
+    const loaded = await loadLocalPathSource(dir);
+    expect(loaded.metadata.kind).toBe("local-path");
+    if (loaded.metadata.kind === "local-path") {
+      // Raster images stay excluded from text-file count
+      expect(loaded.metadata.fileCount).toBe(2);
+    }
+    expect(loaded.stage1PromptContext).toContain("Repository Images (usable in Image / CompareImages)");
+    expect(loaded.stage1PromptContext).toContain("docs/architecture.png");
+    expect(loaded.stage1PromptContext).toContain("docs/flow.webp");
+  });
 });
